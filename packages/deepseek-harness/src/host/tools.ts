@@ -98,6 +98,11 @@ const STRUCTURE_ID_HELP =
   'Structure id from mol_open (the primary is "structure") or mol_add_structure. '
   + '1-64 letters, digits, ".", "_" or "-", starting with a letter or digit.'
 
+const ASSEMBLY_HELP =
+  'Biological assembly to build: "first" (default, Mol*\'s first declared assembly), '
+  + '"all" (every chain in the file model, so no chain is left out), or a declared assembly id '
+  + 'from mol_info (for example "2"). Use "all" when mol_inspect reports notLoaded.'
+
 /** Register every molecule tool on the context. */
 export function registerTools(ctx: Context, options: MolToolOptions): void {
   ctx.tools.register(defineTool({
@@ -247,8 +252,10 @@ export function registerTools(ctx: Context, options: MolToolOptions): void {
       + '(keyed by its canonical `/`-separated absolute path) and make it the active tab. '
       + 'A .molx open always creates/uses its own session tab and restores the bundled structures, '
       + 'representations, colours, camera, measurements, labels, and selections. '
-      + 'For a multi-model structure, pass model (zero-based; default 0) to choose the initial model. '
-      + 'The page opens automatically and the result includes the tab page id.',
+      + 'For a multi-model structure, pass model (zero-based; default 0) to choose the initial model; '
+      + 'assembly chooses the biological assembly (first, all, or a declared id). '
+      + 'The page opens automatically and the result includes the tab page id. Optionally set the '
+      + 'representation/color and highlight a selection.',
     parameters: {
       path: { type: 'string', required: true, description: 'Structure or .molx session path, absolute or relative to the session working directory.' },
       model: { type: 'number', description: 'Zero-based model index to display for a multi-model structure. Defaults to 0.' },
@@ -257,6 +264,7 @@ export function registerTools(ctx: Context, options: MolToolOptions): void {
       colorParams: { type: 'json', description: 'Optional color theme params. For a uniform color pass {"value": "red"}, {"value": "#ff0000"}, or {"value": 16711680}.' },
       select: { type: 'json', description: `Optional selection to highlight after loading. ${SELECTOR_HELP}` },
       focus: { type: 'boolean', description: 'Focus the camera on the selection (or the whole structure when no selection is given).' },
+      assembly: { type: 'string', description: ASSEMBLY_HELP },
     },
     isConcurrencySafe: () => false,
     output: {
@@ -335,8 +343,9 @@ export function registerTools(ctx: Context, options: MolToolOptions): void {
           `${file.label} has ${modelCount} model${modelCount === 1 ? '' : 's'} (0-${modelCount - 1})`,
         ])
       }
+      const assembly = assertAssembly(file, args.assembly)
       return {
-        text: `${describeFile(file)}\n\nModel index ${model} selected (zero-based).\n\n<viewer>Opened in the sidebar preview. Tab page: ${escapeAttribute(canonicalTabPath(file.absolutePath))}. Primary structure id: structure. Pass the tab path as tab to operate this page after opening another.</viewer>`,
+        text: `${describeFile(file)}\n\nModel index ${model} selected (zero-based). Assembly: ${assembly}.\n\n<viewer>Opened in the sidebar preview. Tab page: ${escapeAttribute(canonicalTabPath(file.absolutePath))}. Primary structure id: structure. Pass the tab path as tab to operate this page after opening another.</viewer>`,
       }
     },
   }))
@@ -344,7 +353,8 @@ export function registerTools(ctx: Context, options: MolToolOptions): void {
   ctx.tools.register(defineTool({
     name: 'mol_add_structure',
     description: 'Add another structure to the active viewer scene without replacing the current one. '
-      + 'The structure gets a stable id for selectors and mol_align. Returns the id and a structure summary.',
+      + 'The structure gets a stable id for selectors and mol_align. Optionally choose its biological assembly. '
+      + 'Returns the id and a structure summary.',
     parameters: {
       tab: { type: 'string', description: TAB_HELP },
       path: { type: 'string', required: true, description: 'Structure file path, absolute or relative to the session working directory.' },
@@ -353,6 +363,7 @@ export function registerTools(ctx: Context, options: MolToolOptions): void {
       color: { type: 'string', enum: COLOR_THEMES, description: 'Optional color theme for this structure.' },
       colorParams: { type: 'json', description: 'Optional color theme params; colorParams.value applies to uniform.' },
       focus: { type: 'boolean', description: 'Focus the camera on the newly added structure.' },
+      assembly: { type: 'string', description: ASSEMBLY_HELP },
     },
     isConcurrencySafe: () => false,
     output: {
@@ -367,7 +378,8 @@ export function registerTools(ctx: Context, options: MolToolOptions): void {
       if (resolved.id === undefined) throw new ToolArgsError([resolved.error])
       const id = resolved.id
       if (args.colorParams !== undefined) assertColorParams(args.colorParams)
-      return `${describeFile(file)}\n\nAdded to the scene as structure id "${id}". `
+      const assembly = assertAssembly(file, args.assembly)
+      return `${describeFile(file)}\n\nAdded to the scene as structure id "${id}" (assembly ${assembly}). `
         + 'Use this id in selectors ({"kind":"chain","chain":"A","structureId":"' + id + '"}) '
         + 'and in mol_align. The tab page remains ' + escapeAttribute(scene.path) + '.'
     },
@@ -510,7 +522,10 @@ export function registerTools(ctx: Context, options: MolToolOptions): void {
       const structures = activeStructuresOf(scene)
       return `<structures tab="${escapeAttribute(scene.path)}">\n`
         + structures
-          .map((structure, index) => `${index === 0 ? '*' : '-'} ${structure.id}: ${structure.label} (${structure.format})`)
+          .map((structure, index) => {
+            const assembly = structure.assembly === undefined ? '' : `, assembly ${structure.assembly}`
+            return `${index === 0 ? '*' : '-'} ${structure.id}: ${structure.label} (${structure.format}${assembly})`
+          })
           .join('\n')
         + '\n</structures>'
     },
@@ -1062,14 +1077,62 @@ function describeFile(file: ResolvedMoleculeFile, summaryOverride?: StructureSum
   const ligands = summary.ligands.length === 0
     ? 'none'
     : summary.ligands.map(ligand => `${ligand.compId} x${ligand.count}`).join(', ')
+  const declaredAssemblies = summary.assemblies ?? []
+  const assemblies = declaredAssemblies.length === 0
+    ? 'none'
+    : declaredAssemblies
+      .map(assembly => {
+        const details = [assembly.details, assembly.oligomeric].filter(Boolean).join(' / ') || 'assembly'
+        const chainList = assembly.chains.length === 0 ? '' : ` [chains ${assembly.chains.join(', ')}]`
+        return `- ${assembly.id}: ${details}${chainList}`
+      })
+      .join('\n')
   return [
     head,
     `atoms: ${summary.atomCount}, residues: ${summary.residueCount}, models: ${summary.modelCount}`,
     'chains:',
     chains,
     `ligands: ${ligands}`,
+    'assemblies:',
+    assemblies,
     '</structure>',
   ].join('\n')
+}
+
+/**
+ * Validate one `assembly` tool argument against the file summary.
+ *
+ * `first` and `all` are keywords; any other value must match a declared
+ * assembly id. A format that cannot be summarized (BCIF) is left to core to
+ * validate at load time.
+ */
+function assertAssembly(file: ResolvedMoleculeFile, value: unknown): string {
+  if (value === undefined) return 'first'
+  if (typeof value !== 'string' || value.trim() === '') {
+    throw new ToolArgsError(['assembly must be "first", "all", or a declared assembly id'])
+  }
+  const assembly = value.trim()
+  if (assembly === 'first' || assembly === 'all') return assembly
+  let summary: StructureSummary
+  try {
+    summary = summarizeStructure({ data: file.bytes, format: file.format, label: file.label })
+  } catch {
+    return assembly
+  }
+  const declared = summary.assemblies ?? []
+  if (declared.length === 0) {
+    throw new ToolArgsError([
+      `${file.label} declares no biological assembly`,
+      'use assembly "all" to load every chain in the file',
+    ])
+  }
+  if (!declared.some(item => item.id === assembly)) {
+    throw new ToolArgsError([
+      `assembly "${assembly}" is not declared in ${file.label}`,
+      `available assemblies: ${declared.map(item => item.id).join(', ')}`,
+    ])
+  }
+  return assembly
 }
 
 function escapeAttribute(value: string): string {

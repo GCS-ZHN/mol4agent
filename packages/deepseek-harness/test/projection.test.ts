@@ -270,6 +270,20 @@ test('folds mol_open model and mol_model into the scene command log', () => {
   assert.equal(state.pendingModels['model'], undefined)
 })
 
+test('folds an assembly choice into new scenes and added structures', () => {
+  let state = init()
+  state = definition.apply(state, call('mol_open', { path: 'a.pdb', assembly: ' all ' }, 'a'))
+  const tab = key('a.pdb')
+  assert.equal(state.tabs[tab]?.structures?.[0]?.assembly, 'all', 'the keyword is trimmed')
+
+  state = definition.apply(state, call('mol_add_structure', { path: 'b.pdb', assembly: '2' }, 'add'))
+  assert.equal(state.tabs[tab]?.structures?.[1]?.assembly, '2')
+
+  const before = state
+  state = definition.apply(state, call('mol_open', { path: 'c.pdb', assembly: '' }, 'bad'))
+  assert.equal(state, before, 'an empty assembly leaves the projection untouched')
+})
+
 test('rejects duplicate, malformed, or unknown structure ids in the projection', () => {
   let state = init()
   state = definition.apply(state, call('mol_open', { path: 'a.pdb' }, 'a'))

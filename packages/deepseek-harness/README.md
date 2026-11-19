@@ -29,7 +29,12 @@ preview that an agent can operate.
   (residues, atoms, coordinates, per-component counts, representations and
   resolved colours) straight from the running Mol* page, including changes a
   human made by clicking or through the Mol* panel. Read-only; it never parses
-  the file or changes the scene.
+  the file or changes the scene. `notLoaded` distinguishes a chain the current
+  assembly left out from an empty file region.
+- **Biological assemblies**: `mol_info` lists the assemblies a file declares;
+  `mol_open`/`mol_add_structure` accept `assembly: "first" | "all" | <id>`.
+  `"all"` loads every chain in the file model, so a chain the default assembly
+  excludes is still reachable.
 - **Database fetch**: `mol_fetch` downloads PDB entries (PDB/mmCIF/BinaryCIF),
   AlphaFold DB predictions, PubChem compounds, and ChEMBL molecules into the
   workspace, so an agent can start from an entry id instead of a local file.
@@ -85,16 +90,16 @@ away.
 
 | Tool | Parameters | Behavior |
 |---|---|---|
-| `mol_info` | `path` | Summarize chains, residues, atoms, ligands. Does not open a viewer or change the scene. |
-| `mol_inspect` | `tab?`, `target?`, `detail?`, `limit?` | Read the live viewer: totals, per-component counts, residue rows, or per-atom rows with coordinates, plus the representations/colours drawing the target. `target` accepts any selector or `{"kind":"selection"}` / `{"kind":"focus"}`; `styles` lists, per representation drawing the target, `type`, `color` theme, `size` theme, and both `baseColor` (theme colour) and `visibleColor` (after overpaint and the selection marker) with the `overlays` responsible; `appearance` repeats that pair for the target as a whole. `{kind:"selection"}` reports every selection entry with its own residue/atom totals. `detail` is `summary` (default, includes per-component counts), `residues`, or `atoms`; `limit` caps residue rows (default 200) without truncating totals or counts. For a single trajectory it also returns `model` (zero-based) and `modelCount`; polymer residue rows and `secondaryStructureCounts` report Mol* `helix`/`sheet`/`turn`/`bend`/`none` from the loaded structure. Blocks until the page answers, like `mol_capture`. |
+| `mol_info` | `path` | Summarize chains, residues, atoms, ligands, and declared biological assemblies (`id`, description, chains). Does not open a viewer or change the scene. |
+| `mol_inspect` | `tab?`, `target?`, `detail?`, `limit?` | Read the live viewer: totals, per-component counts, residue rows, or per-atom rows with coordinates, plus the representations/colours drawing the target. `target` accepts any selector or `{"kind":"selection"}` / `{"kind":"focus"}`; `styles` lists, per representation drawing the target, `type`, `color` theme, `size` theme, and both `baseColor` (theme colour) and `visibleColor` (after overpaint and the selection marker) with the `overlays` responsible; `appearance` repeats that pair for the target as a whole. `{kind:"selection"}` reports every selection entry with its own residue/atom totals. `notLoaded` explains chains/components declared in the file model but absent from the loaded assembly. `detail` is `summary` (default, includes per-component counts), `residues`, or `atoms`; `limit` caps residue rows (default 200) without truncating totals or counts. For a single trajectory it also returns `model` (zero-based) and `modelCount`; polymer residue rows and `secondaryStructureCounts` report Mol* `helix`/`sheet`/`turn`/`bend`/`none`. Blocks until the page answers, like `mol_capture`. |
 | `mol_interface` | `path`, `chainsA`, `chainsB`, `cutoff?` | Find interface residues between two chain groups (default 8 Å, 0 < cutoff ≤ 30) in PDB-like files. Returns ranges for `mol_style`/`mol_focus`. |
 | `mol_fetch` | `entry_id`, `target_path`, `source_db?` | Download a structure from an online database and save it at `target_path`. `source_db` defaults to `rcsb-pdb`; see [database sources](#database-sources). A directory target (or trailing slash) appends the source file name, and a suffix-less path gets the source suffix. Returns the saved path plus a summary. |
-| `mol_open` | `path`, `model?`, `type?`, `color?`, `colorParams?`, `select?`, `focus?` | Create/update the tab page keyed by its canonical `/`-separated absolute path and make it active. For a structure file it emits `represent` and optionally `select`/`focus`; `model` selects the initial zero-based model/frame (default 0). A `.molx` path always gets its own session tab keyed by the `.molx` path and is restored with Mol*'s native importer; its bundled style/camera/measurements are preserved. |
-| `mol_add_structure` | `tab?`, `path`, `id?`, `type?`, `color?`, `colorParams?`, `focus?` | Add another structure to the same tab scene without replacing existing ones. Default ids are `structure-2`, `structure-3`, ...; the result echoes the id. |
+| `mol_open` | `path`, `model?`, `assembly?`, `type?`, `color?`, `colorParams?`, `select?`, `focus?` | Create/update the tab page keyed by its canonical `/`-separated absolute path and make it active. For a structure file it emits `represent` and optionally `select`/`focus`; `model` selects the initial zero-based model/frame (default 0), and `assembly` is `"first"` (default), `"all"` (every chain in the file model), or a declared assembly id from `mol_info`. A `.molx` path always gets its own session tab keyed by the `.molx` path and is restored with Mol*'s native importer; its bundled style/camera/measurements are preserved. |
+| `mol_add_structure` | `tab?`, `path`, `id?`, `assembly?`, `type?`, `color?`, `colorParams?`, `focus?` | Add another structure to the same tab scene without replacing existing ones. Default ids are `structure-2`, `structure-3`, ...; `assembly` works as for `mol_open`. The result echoes the id. |
 | `mol_align` | `tab?`, `reference`, `target`, `method?`, `referenceChain?`, `targetChain?` | Superpose the target onto the reference with Mol* TM-align (default) or sequence-guided superposition. Optional chains restrict the trace used for alignment. |
 | `mol_tmscore` | `tab?`, `reference`, `target` | Read-only TM-align comparison of two selections; returns RMSD, both TM-scores, and aligned length without moving either structure. Selections are reduced to polymer trace atoms. |
 | `mol_remove_structure` | `tab?`, `structureId` | Append `remove-structure`; other structures stay. |
-| `mol_list_structures` | `tab?` | List the active structures in the tab with ids, labels, and formats. |
+| `mol_list_structures` | `tab?` | List the active structures in the tab with ids, labels, formats, and the requested assembly. |
 | `mol_model` | `tab?`, `structureId?`, `model` | Switch one loaded structure to a zero-based model/frame. Representations, colours, camera, and the rest of the tab stay intact. Blocks until the browser reports `model`/`modelCount`. |
 | `mol_style` | `tab?`, `type?`, `color?`, `target?`, `replace?`, `colorParams?` | Append `represent` to the tab (`tab` defaults to active). `replace` defaults to `true`: clear the current representations, then draw the new one (a `structureId` target limits the clear to that structure). Pass `replace: false` to keep them and overlay. `target` only narrows the new representation's coverage; it does not imply replace or overlay. `colorParams.value` applies to `uniform` and accepts a CSS name (`"red"`), hex (`"#ff0000"`), or an integer (`16711680`); invalid colours are rejected and the result echoes the resolved hex. |
 | `mol_select` | `tab?`, `target`, `mode?`, `focus?` | Append `select`. `mode` is `select` or `highlight`. |
@@ -216,12 +221,12 @@ range.
 
 | Tool | Scene effect |
 |---|---|
-| `mol_open` | New `sceneKey`; commands `[represent, select?]` or `[represent, focus?]` |
+| `mol_open` | New `sceneKey`; primary `structures` entry records `assembly`; commands `[represent, select?]` or `[represent, focus?]` |
 | `mol_style` | Append `{ op: 'represent', style, target?, replace? }` |
 | `mol_select` | Append `{ op: 'select', target, mode, focus? }` |
 | `mol_focus` | Append `{ op: 'focus', target? }` |
 | `mol_measure` | Append `{ op: 'measure', kind, targets }` |
-| `mol_add_structure` | Add a `structures[]` entry; optional targeted `represent`/`focus` commands |
+| `mol_add_structure` | Add a `structures[]` entry (with its `assembly`); optional targeted `represent`/`focus` commands |
 | `mol_align` | Append `{ op: 'align', reference, target, method?, referenceChain?, targetChain? }` |
 | `mol_model` | Append `{ op: 'model', structureId, model }` and add a pending model result |
 | `mol_open` model | Store the initial zero-based `model` on the tab scene; the client loads it directly |
@@ -255,6 +260,7 @@ interface MolSessionState {
       path: string
       format: MolFormat
       label: string
+      assembly?: string   // "first", "all", or a declared id
     }[]
     commands: MolCommand[]
     sessionImport?: { path: string; callId: string }  // `.molx` tab restored from this session
@@ -287,8 +293,9 @@ interface MolSessionState {
   `mol_focus`/`mol_measure`/`mol_align`/`mol_remove_structure` fold into the
   `tab` argument (or active tab) and bump `revision`; `mol_add_structure`
   appends to `structures` and optionally appends targeted commands.
-- The client loads the primary structure with id `structure`, then reads and
-  adds every later `structures` entry before applying new commands. A removed
+- The client loads the primary structure with id `structure` and the tab's
+  requested `assembly`, then reads and adds every later `structures` entry
+  before applying new commands. A removed
   structure stays in the projection so replaying the command log reproduces the
   same scene; the id cannot be reused in that tab.
 - `mol_capture` adds a pending entry for the `tab` argument (or active tab) and
@@ -524,6 +531,13 @@ enabled as `@gcszhn/mol4agent-deepseekharness`.
   tool yet.
 - `mol_align` returns RMSD/TM-score/aligned length from the browser; `mol_tmscore`
   does the same comparison without moving either structure.
+- Assembly selection is load-time only: `assembly` on `mol_open`/`mol_add_structure`.
+  To switch an open tab, reopen the path with the new choice (a new `sceneKey`
+  reloads it). `"all"` builds the file model, not a symmetry-expanded merge of
+  every declared assembly, so a file whose assembly is generated by symmetry
+  operators may show fewer copies than that assembly alone. The default
+  `"first"` preserves Mol*'s behavior; `mol_inspect` reports `notLoaded` when it
+  leaves chains out.
 - `mol_interface` currently parses PDB-like ATOM records (`pdb`/`pdbqt`/`pqr`)
   only; mmCIF/BCIF interface calculation is not implemented.
 - `mol_fetch` needs outbound HTTPS from the DSH Host. Downloads are capped at

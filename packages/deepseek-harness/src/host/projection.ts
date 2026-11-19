@@ -10,7 +10,14 @@ import type {} from '@deepseek-ai/dsh-session-projection'
 import type { ProjectionDefinition } from '@deepseek-ai/dsh-session-projection'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
 import type { InspectTarget, MolCommand, StyleSpec, StructureSelector } from '@gcszhn/mol4agent-core/protocol'
-import { isAlignmentMethod, isInspectDetail, isMolFormat, isStructureId, parseColor } from '@gcszhn/mol4agent-core/protocol'
+import {
+  isAlignmentMethod,
+  isAssemblySelection,
+  isInspectDetail,
+  isMolFormat,
+  isStructureId,
+  parseColor,
+} from '@gcszhn/mol4agent-core/protocol'
 import { baseNameOf, formatOfFile, isMolxFile } from '../formats.ts'
 import { normalizeSelector } from '../selector.ts'
 import { canonicalTabPath } from '../tab-path.ts'
@@ -195,6 +202,8 @@ function foldToolCall(state: MolSessionState, name: string, callId: string, argu
       if (tab === undefined) return state
       const requestedPath = typeof args.path === 'string' ? args.path : undefined
       if (requestedPath === undefined) return state
+      if (args.assembly !== undefined && !isAssemblySelection(args.assembly)) return state
+      const assembly = typeof args.assembly === 'string' ? args.assembly.trim() : undefined
       const path = canonicalTabPath(
         isAbsolute(requestedPath) ? requestedPath : state.cwd === undefined ? requestedPath : resolve(state.cwd, requestedPath),
       )
@@ -204,7 +213,14 @@ function foldToolCall(state: MolSessionState, name: string, callId: string, argu
       const id = args.id === undefined ? nextStructureId(structures) : args.id
       if (!isStructureId(id)) return state
       if (structures.some(structure => structure.id === id)) return state
-      const entry = { id, path, format, label: baseNameOf(path), callId }
+      const entry = {
+        id,
+        path,
+        format,
+        label: baseNameOf(path),
+        ...(assembly === undefined ? {} : { assembly }),
+        callId,
+      }
       const commands: MolCommand[] = [...tab.commands]
       // addStructure already installs the default representation. Only append a
       // style command when the agent asked for one explicitly.
@@ -375,6 +391,8 @@ function openScene(state: MolSessionState, args: Record<string, unknown>, callId
   }
   const model = args.model === undefined ? 0 : zeroBasedModel(args.model)
   if (model === undefined) return state
+  if (args.assembly !== undefined && !isAssemblySelection(args.assembly)) return state
+  const assembly = typeof args.assembly === 'string' ? args.assembly.trim() : undefined
   const target = args.select === undefined ? undefined : selectorOf(args.select)
   if (args.select !== undefined && target === undefined) return state
   const style = styleOf(args)
@@ -391,7 +409,14 @@ function openScene(state: MolSessionState, args: Record<string, unknown>, callId
     format,
     label: baseNameOf(path),
     model,
-    structures: [{ id: PRIMARY_STRUCTURE_ID, path, format, label: baseNameOf(path), callId }],
+    structures: [{
+      id: PRIMARY_STRUCTURE_ID,
+      path,
+      format,
+      label: baseNameOf(path),
+      ...(assembly === undefined ? {} : { assembly }),
+      callId,
+    }],
     commands,
   }
   return {
