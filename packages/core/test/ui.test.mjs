@@ -214,8 +214,19 @@ test('loads two structures, aligns them, and captures a PNG', { timeout: 150_000
   assert.equal(result.shown.ok, true, JSON.stringify(result.shown))
   assert.equal(result.focus.ok, true, JSON.stringify(result.focus))
   assert.equal(result.diagnostics.structures, 2)
+  assert.equal(
+    result.diagnostics.atoms,
+    result.inspectedAll.atoms,
+    'diagnostics and inspection describe the same built hierarchy',
+  )
+  assert.equal(result.list[0].assembly, '1', '7CZD loads its first assembly by default')
   assert.deepEqual(result.afterRemove.map(structure => structure.id), ['reference'])
   assert.equal(result.afterRemoveDiagnostics.structures, 1)
+  assert.equal(
+    result.afterRemoveDiagnostics.atoms,
+    result.afterRemoveInspected.atoms,
+    'diagnostics and inspection describe the same built hierarchy',
+  )
   assert.equal(result.removed.ok, true, JSON.stringify(result.removed))
   assert.equal(result.singleSnapshotClass, true, 'single-snapshot session must set the hide class')
   assert.equal(result.snapshotHidden, true, 'single-snapshot selector must be hidden')

@@ -97,10 +97,14 @@ async function run(): Promise<void> {
   await new Promise(resolve => { setTimeout(resolve, 1500) })
   const png = await viewer.capture({ width: 800, height: 600 })
   const diagnostics = viewer.diagnostics()
+  const inspectedAll = viewer.inspect()
   const list = viewer.listStructures()
   const removed = await viewer.execute({ op: 'remove-structure', structureId: 'target' })
   const afterRemove = viewer.listStructures()
   const afterRemoveDiagnostics = viewer.diagnostics()
+  // Diagnostics and inspect describe the same built hierarchy; a file-level
+  // summary would disagree on an assembly-limited structure.
+  const afterRemoveInspected = viewer.inspect()
 
   // A `.molx` carries one snapshot entry, which would otherwise show Mol*'s
   // top-left snapshot selector with a raw timestamp. Single-snapshot sessions
@@ -134,12 +138,14 @@ async function run(): Promise<void> {
       shown,
       focus,
       diagnostics,
+      inspectedAll,
       list,
       removed,
       afterRemove,
       afterRemoveDiagnostics,
       singleSnapshotClass,
       snapshotHidden,
+      afterRemoveInspected,
       png: base64(png),
     }),
   })

@@ -22,6 +22,7 @@ import { StateTransforms } from 'molstar/lib/mol-plugin-state/transforms'
 import { Mat4 } from 'molstar/lib/mol-math/linear-algebra'
 import { alignAndSuperpose } from 'molstar/lib/mol-model/structure/structure/util/superposition'
 import { tmAlign } from 'molstar/lib/mol-model/structure/structure/util/tm-align'
+import { ModelSymmetry } from 'molstar/lib/mol-model-formats/structure/property/symmetry'
 import { Color } from 'molstar/lib/mol-util/color'
 import { modelPositionOf, setStructureModel, type ModelPosition } from './model.ts'
 import { ensureSecondaryStructure } from './secondary-structure.ts'
@@ -30,9 +31,11 @@ import darkCss from 'molstar/build/viewer/theme/dark.css'
 import { summarizeStructure } from './parse/index.ts'
 import { molstarFormatOf } from './formats.ts'
 import {
+  DEFAULT_ASSEMBLY,
   Mol4AgentError,
   isStructureId,
   type AlignmentResult,
+  type AssemblySelection,
   type CaptureOptions,
   type CommandResult,
   type LoadedStructure,
@@ -76,6 +79,19 @@ export interface MolViewerOptions {
   readonly background?: string | number
 }
 
+/** Per-structure load options shared by `load` and `addStructure`. */
+export interface MolLoadOptions {
+  readonly preset?: string
+  readonly id?: string
+  /** Zero-based trajectory model/frame to build; defaults to `0`. */
+  readonly model?: number
+  /**
+   * Biological assembly to build: `first` (default), `all` (every chain in the
+   * file model), or a declared assembly id. See {@link AssemblySelection}.
+   */
+  readonly assembly?: AssemblySelection
+}
+
 export interface ViewerDiagnostics {
   readonly canvas: { readonly width: number; readonly height: number; readonly clientWidth: number; readonly clientHeight: number }
   readonly host: { readonly clientWidth: number; readonly clientHeight: number }
@@ -95,7 +111,7 @@ export interface MolViewer {
    * `options.id` sets the id of the new (primary) structure; it defaults to
    * `structure`.
    */
-  load(data: StructureData, options?: { preset?: string; id?: string; model?: number }): Promise<StructureSummary>
+  load(data: StructureData, options?: MolLoadOptions): Promise<StructureSummary>
   /**
    * Add another structure to the current scene without clearing existing ones.
    *
@@ -103,7 +119,7 @@ export interface MolViewer {
    * scene; a generated id (`structure-2`, `structure-3`, ...) is used when it
    * is omitted.
    */
-  addStructure(data: StructureData, options?: { preset?: string; id?: string; model?: number }): Promise<LoadedStructure>
+  addStructure(data: StructureData, options?: MolLoadOptions): Promise<LoadedStructure>
   /** Remove one structure (and its components) from the scene. */
   removeStructure(id: string): Promise<void>
   /** Switch one loaded structure to a zero-based model/frame index. */
@@ -160,6 +176,8 @@ interface SceneEntry {
   cellRef: string
   readonly label?: string
   readonly format: MolFormat
+  /** Resolved assembly: a declared id, or `model` when the whole file was built. */
+  readonly assembly?: string
   readonly summary: StructureSummary
 }
 
@@ -286,12 +304,13 @@ export async function createMolViewer(options: MolViewerOptions): Promise<MolVie
     id: entry.id,
     format: entry.format,
     summary: entry.summary,
+    ...(entry.assembly === undefined ? {} : { assembly: entry.assembly }),
     ...(entry.label === undefined ? {} : { label: entry.label }),
   })
 
   const addToScene = async (
     data: StructureData,
-    options?: { preset?: string; id?: string; model?: number },
+    options?: MolLoadOptions,
   ): Promise<LoadedStructure> => {
     const id = options?.id ?? nextDefaultId()
     if (!isStructureId(id)) {
@@ -327,13 +346,44 @@ export async function createMolViewer(options: MolViewerOptions): Promise<MolVie
         `model index ${modelIndex} is out of range; ${label} has ${frameCount} model${frameCount === 1 ? '' : 's'} (0-${frameCount - 1})`,
       )
     }
+    // Mol*'s default preset builds the first declared assembly. Resolve the
+    // requested choice against the model's own symmetry metadata so a typo is
+    // a structured error instead of Mol*'s silent fallback to the model.
+    const representative = trajectory.data?.representative
+    let assemblies: readonly { readonly id: string }[] = []
+    try {
+      if (representative !== undefined) {
+        assemblies = ModelSymmetry.Provider.get(representative as never)?.assemblies ?? []
+      }
+    } catch {
+      // Formats without a symmetry provider simply have no assemblies.
+    }
+    const assemblyIds = assemblies.map(assembly => assembly.id)
+    const requestedAssembly = options?.assembly ?? DEFAULT_ASSEMBLY
+    if (requestedAssembly !== 'first' && requestedAssembly !== 'all' && !assemblyIds.includes(requestedAssembly)) {
+      throw new Mol4AgentError(
+        'LOAD_FAILED',
+        assemblyIds.length === 0
+          ? `assembly "${requestedAssembly}" cannot be loaded: the file declares no biological assembly; use assembly "all" to build every chain`
+          : `assembly "${requestedAssembly}" is not declared by the file; available assemblies: ${assemblyIds.join(', ')}`,
+      )
+    }
+    const structureParams: { readonly name: 'assembly'; readonly params: { readonly id: string } }
+      | { readonly name: 'model'; readonly params: Record<string, never> } =
+      requestedAssembly === 'all' || assemblyIds.length === 0
+        ? { name: 'model', params: {} }
+        : {
+          name: 'assembly',
+          params: { id: requestedAssembly === 'first' ? assemblyIds[0]! : requestedAssembly },
+        }
     const presetParams: Record<string, unknown> = {}
     if (representationPreset !== undefined) presetParams.representationPreset = representationPreset
     if (modelIndex !== 0) presetParams.model = { modelIndex }
+    presetParams.structure = structureParams
     const preset = await plugin.builders.structure.hierarchy.applyPreset(
       trajectory,
       'default',
-      Object.keys(presetParams).length === 0 ? undefined : presetParams as never,
+      presetParams as never,
     )
     const presetStructure = (preset as {
       structure?: { cell?: { obj?: { data?: Structure }; transform?: { ref?: string } } }
@@ -356,9 +406,10 @@ export async function createMolViewer(options: MolViewerOptions): Promise<MolVie
       id,
       cellRef,
       format: data.format,
+      assembly: structureParams.name === 'model' ? 'model' : structureParams.params.id,
       summary: summarizeSafely(data),
       ...(data.label === undefined ? {} : { label: data.label }),
-    }
+    } satisfies SceneEntry
     scene.entries = [...scene.entries, entry]
     scene.summary = entry.summary
     // Frame the whole scene: after adding a second structure the user needs to
@@ -402,6 +453,16 @@ export async function createMolViewer(options: MolViewerOptions): Promise<MolVie
         }
       }
       const canvas = host.querySelector('canvas')
+      // Count what Mol* actually built, not the file summary. An assembly
+      // load can leave chains out of the hierarchy, and the summary is
+      // file-level by construction; summing it here made `diagnostics.atoms`
+      // disagree with `inspect()` for the same tab.
+      let atoms = 0
+      for (const ref of structures) {
+        const structure = ref.transform?.cell.obj?.data ?? ref.cell.obj?.data
+        if (structure === undefined) continue
+        atoms += StructureElement.Loci.size(StructureElement.Loci.all(structure))
+      }
       return {
         canvas: {
           width: canvas?.width ?? 0,
@@ -413,7 +474,7 @@ export async function createMolViewer(options: MolViewerOptions): Promise<MolVie
         structures: structures.length,
         components,
         representations,
-        atoms: scene.entries.reduce((count, entry) => count + entry.summary.atomCount, 0),
+        atoms,
       }
     },
 
@@ -516,13 +577,24 @@ export async function createMolViewer(options: MolViewerOptions): Promise<MolVie
 
     inspect(request) {
       assertAlive()
-      return inspectViewer(plugin, request ?? {}, structureId => {
-        const entry = findEntry(scene, structureId)
-        if (entry === undefined) {
-          throw new Mol4AgentError('UNKNOWN_STRUCTURE', `no structure with id "${structureId}" is loaded`)
-        }
-        const structure = effectiveStructureOf(plugin, entry)
-        return structure === undefined ? [] : [structure]
+      return inspectViewer(plugin, request ?? {}, {
+        structuresFor: structureId => {
+          const entry = findEntry(scene, structureId)
+          if (entry === undefined) {
+            throw new Mol4AgentError('UNKNOWN_STRUCTURE', `no structure with id "${structureId}" is loaded`)
+          }
+          const structure = effectiveStructureOf(plugin, entry)
+          return structure === undefined ? [] : [structure]
+        },
+        entries: scene.entries.map(entry => {
+          const structure = effectiveStructureOf(plugin, entry)
+          return {
+            id: entry.id,
+            assembly: entry.assembly,
+            ...(entry.label === undefined ? {} : { label: entry.label }),
+            ...(structure === undefined ? {} : { structure }),
+          }
+        }),
       })
     },
 
@@ -1173,6 +1245,7 @@ function summarizeSafely(data: StructureData): StructureSummary {
       modelCount: 1,
       chains: [],
       ligands: [],
+      assemblies: [],
       complete: false,
     }
   }

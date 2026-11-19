@@ -89,6 +89,32 @@ const png = await viewer.capture({ width: 1024, height: 768 })
 viewer.dispose()
 ```
 
+### 生物组装
+
+PDB/mmCIF 文件可能声明多个生物组装。`MolLoadOptions` 决定构建哪个：
+
+```ts
+interface MolLoadOptions {
+  preset?: string
+  id?: string
+  model?: number
+  assembly?: 'first' | 'all' | string
+}
+```
+
+| 取值 | 含义 |
+|---|---|
+| `'first'`（默认） | 构建文件声明的第一个组装，与 Mol* 默认行为一致；没有组装元数据的文件构建其 model。 |
+| `'all'` | 构建文件 model 中的所有链（非对称单元）。这是保住第一个组装漏掉的链的安全选择。 |
+| 其他字符串 | 构建该 id 的已声明组装。未知 id 会以 `LOAD_FAILED` 报错，而不是让 Mol* 静默回退到 model。 |
+
+`model` 是零起始的初始 trajectory frame（默认 `0`）。
+`LoadedStructure.assembly` 报告实际构建的 id；整文件构建时为 `model`；从 `.molx`
+恢复的结构没有组装元数据，因此该字段缺省。
+`summarizeStructure()` 在 `StructureSummary.assemblies` 中列出已声明的 id，
+适配包可在加载前校验选择。组装选择是加载期选项，不是可回放命令；之后要切换
+就用新的选择重新加载该结构。
+
 `createMolViewer` 最多等待容器 3 秒拿到非零尺寸，挂载 Mol* 官方 UI，并
 跟随后续 resize。每个 viewer 注入一次 Mol* light/dark 样式表，`dispose()`
 时移除。
@@ -105,8 +131,8 @@ viewer.dispose()
 
 | 方法 | 签名 | 含义 |
 |---|---|---|
-| `load` | `(data: StructureData, options?: { preset?: string; id?: string; model?: number }) => Promise<StructureSummary>` | 替换整个场景，并清空旧结构、component 和测量。文本 format 以字节传入时会做 UTF-8 解码；`binary` 会被尊重。`preset` 默认 `default`；内置值有 `default`、`auto`、`illustrative`、`atomic-detail`、`polymer-and-ligand`，也可以传适配包注册的自定义 preset 名。`id` 默认 `structure`。 |
-| `addStructure` | `(data: StructureData, options?: { preset?: string; id?: string; model?: number }) => Promise<LoadedStructure>` | 向当前场景追加结构，不清空已有结构。id 必须唯一；省略时为 `structure-2`、`structure-3`…… |
+| `load` | `(data: StructureData, options?: MolLoadOptions) => Promise<StructureSummary>` | 替换整个场景，并清空旧结构、component 和测量。文本 format 以字节传入时会做 UTF-8 解码；`binary` 会被尊重。`preset` 默认 `default`；内置值有 `default`、`auto`、`illustrative`、`atomic-detail`、`polymer-and-ligand`，也可以传适配包注册的自定义 preset 名。`id` 默认 `structure`；`model` 是零起始的初始 model/frame；`assembly` 选择生物组装（见下文）。 |
+| `addStructure` | `(data: StructureData, options?: MolLoadOptions) => Promise<LoadedStructure>` | 向当前场景追加结构，不清空已有结构。id 必须唯一；省略时为 `structure-2`、`structure-3`……`model` 与 `assembly` 的语义同 `load`。 |
 | `removeStructure` | `(id: string) => Promise<void>` | 移除一个结构及其 component |
 | `listStructures` | `() => readonly LoadedStructure[]` | 按加载顺序列出场景中的结构 |
 | `summary` | `() => StructureSummary \| undefined` | 当前结构的摘要（若已加载） |
@@ -131,7 +157,7 @@ viewer.dispose()
   structures: number,       // Mol* 结构层级条目数
   components: number,
   representations: number,
-  atoms: number,            // 所有已加载结构 summary 的原子数之和
+  atoms: number,            // Mol* 实际构建层级中的原子数，不是文件摘要
 }
 ```
 
@@ -326,9 +352,17 @@ const selected = viewer.inspect({ target: { kind: 'selection' }, detail: 'residu
 | `limit?` | 残基行上限，默认 `DEFAULT_INSPECT_LIMIT`（200）。总数和 counts 始终覆盖整个 target，`truncated` 表示行是否被截断。 |
 
 `InspectResult` 字段：`target`、`detail`、`atoms`、`residues`、`chains`、
-`models`、`counts`、`residueRows?`、`styles`、`appearance?`、`selection?`、
-`focus?`、`truncated`。`counts` 总是存在且总是完整：默认调用即可回答「多少个水 /
-Cys / 配体」。
+`models`、`model?`、`modelCount?`、`secondaryStructureCounts?`、`counts`、
+`residueRows?`、`styles`、`appearance?`、`selection?`、`focus?`、`notLoaded?`、
+`truncated`。残基行对 polymer 还带 `secondaryStructure?`。`counts` 总是存在且
+总是完整：默认调用即可回答「多少个水 / Cys / 配体」，且各行之和与 `atoms`
+描述的是同一个已加载层级。
+
+`notLoaded` 解释文件里有、但构建出的层级里没有的内容。整结构视图在加载的组装
+漏掉链时带上它；选择器点名文件 model 中存在、场景中缺失的链或 component 时也会
+带上（`chains`、`compIds`、带已加载 `assembly` 的 `structures`，以及给模型看的
+`message`）。因此「链结果为 0 且带 `notLoaded`」表示组装没有加载它，而不是文件
+没有这条链；用 `assembly: 'all'` 或声明的组装 id 重新加载即可包含。
 
 行里带结构身份（`chain`、`seqId` 为 author 编号、`labelSeqId`、`compId`、
 `kind`）和绘制中心坐标（`x`、`y`、`z`）。原子行额外有 `name`、`element`、
@@ -437,6 +471,7 @@ const summary = summarizeStructure({ data: pdbText, format: 'pdb', label: '1atp.
   modelCount: number
   chains: { id, kind, atoms, residues, compIds }[]
   ligands: { compId, count }[]
+  assemblies: { id, details?, oligomeric?, chains }[]
   complete: boolean   // 仅 viewer 兜底摘要可能为 false；summarizeStructure 对 BCIF 抛错
 }
 ```
