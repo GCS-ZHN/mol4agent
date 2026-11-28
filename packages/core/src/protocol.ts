@@ -408,6 +408,8 @@ export type Mol4AgentErrorCode =
   | 'DUPLICATE_STRUCTURE_ID'
   | 'ALIGN_FAILED'
   | 'TM_SCORE_FAILED'
+  | 'SESSION_EXPORT_FAILED'
+  | 'SESSION_IMPORT_FAILED'
 
 /** Structured failure. Tools turn this into model-facing text instead of a stack trace. */
 export class Mol4AgentError extends Error {
@@ -463,6 +465,17 @@ export interface LoadedStructure {
   readonly label?: string
   readonly format: MolFormat
   readonly summary: StructureSummary
+}
+
+/** What one native Mol* `.molx` import restored into the viewer. */
+export interface SessionImportResult {
+  readonly format: 'molx'
+  /** Mol* plugin version that produced the session, from its state snapshot. */
+  readonly version: string
+  /** Bytes accepted for import (the `.molx` payload). */
+  readonly size: number
+  /** Structures restored, in Mol* hierarchy order. */
+  readonly structures: readonly LoadedStructure[]
 }
 
 /** Metrics returned by the `align` command. */

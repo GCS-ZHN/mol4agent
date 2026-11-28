@@ -38,6 +38,7 @@ import {
   type InspectResult,
   type MolCommand,
   type MolFormat,
+  type SessionImportResult,
   type StructureData,
   type StructureSelector,
   type StructureSummary,
@@ -48,6 +49,13 @@ import { compileSelector, describeSelector, selectorExpression, selectorSchema }
 import { applyRepresentation } from './represent.ts'
 import { inspectViewer } from './inspect-plugin.ts'
 import { formatColor, parseColor } from './color.ts'
+import {
+  exportSessionBytes,
+  importSessionBytes,
+  restoredStructures,
+  tagStructure,
+  type ImportedSession,
+} from './session.ts'
 
 export interface MolViewerOptions {
   readonly container: HTMLElement
@@ -89,6 +97,21 @@ export interface MolViewer {
   listStructures(): readonly LoadedStructure[]
   /** Current summary, when a structure is loaded. */
   summary(): StructureSummary | undefined
+  /**
+   * Serialize the live viewer to native Mol* `.molx` bytes.
+   *
+   * This is Mol*'s own session export, not a replayable command log: it
+   * includes the loaded structure data (also local files), representations,
+   * colours, visibility, camera, measurements, labels, and selections.
+   */
+  exportSession(): Promise<Uint8Array>
+  /**
+   * Restore native Mol* `.molx` bytes, replacing the current scene.
+   *
+   * The returned structure ids keep the ids of a mol4agent-exported session;
+   * a session saved by plain Mol* gets deterministic ids in hierarchy order.
+   */
+  importSession(data: Uint8Array): Promise<SessionImportResult>
   /**
    * Read the loaded structure and the way Mol* currently draws it.
    *
@@ -207,6 +230,25 @@ export async function createMolViewer(options: MolViewerOptions): Promise<MolVie
   const scene: SceneState = { entries: [] }
   let disposed = false
 
+  // A human can restore a `.molx` from the official Mol* state panel. Keep the
+  // agent-facing scene bookkeeping in sync when Mol* replaces its state outside
+  // `importSession`, so later commands reach the restored structures instead of
+  // stale refs.
+  const snapshotOpened = plugin.managers.snapshot.events.opened.subscribe(() => {
+    if (disposed) return
+    const restored = restoredStructures(plugin)
+    scene.entries = restored.map(item => ({
+      id: item.id,
+      cellRef: item.cellRef,
+      format: item.format,
+      summary: item.summary,
+      ...(item.label === undefined ? {} : { label: item.label }),
+    }))
+    scene.summary = scene.entries.at(-1)?.summary
+    pendingFocus = undefined
+    plugin.canvas3d?.requestDraw()
+  })
+
   const nextDefaultId = (): string => {
     let index = 2
     while (scene.entries.some(entry => entry.id === `structure-${index}`)) index += 1
@@ -270,6 +312,9 @@ export async function createMolViewer(options: MolViewerOptions): Promise<MolVie
         'Mol* parsed the file but did not build a structure hierarchy; the format may be unsupported for this file',
       )
     }
+    // Persist the adapter-facing identity in Mol* state so a `.molx` export
+    // round-trips the same structure ids and formats instead of renumbering.
+    await tagStructure(plugin, cellRef, id, data.format, data.label)
     const entry: SceneEntry = {
       id,
       cellRef,
@@ -387,6 +432,42 @@ export async function createMolViewer(options: MolViewerOptions): Promise<MolVie
       return scene.summary
     },
 
+    async exportSession() {
+      assertAlive()
+      if (scene.entries.length === 0) {
+        throw new Mol4AgentError('NO_STRUCTURE', 'load a structure before exporting a session')
+      }
+      return exportSessionBytes(plugin)
+    },
+
+    async importSession(data) {
+      assertAlive()
+      const imported: ImportedSession = await importSessionBytes(plugin, data)
+      const restored = restoredStructures(plugin)
+      // Persist the ids/formats assigned to a plain Mol* session so a later
+      // export keeps them instead of renumbering in hierarchy order.
+      for (const item of restored) {
+        await tagStructure(plugin, item.cellRef, item.id, item.format, item.label)
+      }
+      scene.entries = restored.map(item => ({
+        id: item.id,
+        cellRef: item.cellRef,
+        format: item.format,
+        summary: item.summary,
+        ...(item.label === undefined ? {} : { label: item.label }),
+      }))
+      scene.summary = scene.entries.at(-1)?.summary
+      pendingFocus = undefined
+      plugin.handleResize()
+      plugin.canvas3d?.requestDraw()
+      return {
+        format: 'molx',
+        version: imported.version,
+        size: imported.size,
+        structures: scene.entries.map(publicEntry),
+      } satisfies SessionImportResult
+    },
+
     inspect(request) {
       assertAlive()
       return inspectViewer(plugin, request ?? {}, structureId => {
@@ -480,6 +561,7 @@ export async function createMolViewer(options: MolViewerOptions): Promise<MolVie
     dispose() {
       if (disposed) return
       disposed = true
+      snapshotOpened.unsubscribe()
       resizeObserver.disconnect()
       plugin.dispose()
       removeCss()

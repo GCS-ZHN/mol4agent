@@ -11,8 +11,17 @@ import type { Context } from '@deepseek-ai/cordis'
 import { canonicalTabPath } from '../tab-path.ts'
 import { AlignHub } from './align.ts'
 import { CaptureHub } from './capture.ts'
-import { registerAlignResultCommand, registerCaptureCommand, registerInspectCommand, registerTmScoreCommand } from './commands.ts'
+import {
+  registerAlignResultCommand,
+  registerCaptureCommand,
+  registerInspectCommand,
+  registerSessionExportCommand,
+  registerSessionExportFailCommand,
+  registerSessionImportCommand,
+  registerTmScoreCommand,
+} from './commands.ts'
 import { InspectHub } from './inspect.ts'
+import { SessionExportHub, SessionImportHub } from './session.ts'
 import { TmScoreHub } from './tm-score.ts'
 import { MOL_PROMPT } from './prompt.ts'
 import { molProjectionDefinition } from './projection.ts'
@@ -29,6 +38,8 @@ export async function apply(ctx: Context): Promise<void> {
   const alignHub = new AlignHub()
   const tmScoreHub = new TmScoreHub()
   const inspectHub = new InspectHub()
+  const sessionExportHub = new SessionExportHub()
+  const sessionImportHub = new SessionImportHub()
   const projection = await ctx.sessionProjections.register(molProjectionDefinition())
 
   registerTools(ctx, {
@@ -38,6 +49,9 @@ export async function apply(ctx: Context): Promise<void> {
     tmScoreHub,
     tmScoreTimeoutMs: 15_000,
     inspectHub,
+    sessionExportHub,
+    sessionImportHub,
+    sessionTimeoutMs: 45_000,
     sceneOf: (session, tab) => {
       const state = projection.stateOf(session)
       const key = tab === undefined ? state.active : canonicalTabPath(tab)
@@ -54,6 +68,9 @@ export async function apply(ctx: Context): Promise<void> {
   registerAlignResultCommand(ctx, alignHub)
   registerTmScoreCommand(ctx, tmScoreHub)
   registerInspectCommand(ctx, inspectHub)
+  registerSessionExportCommand(ctx, sessionExportHub)
+  registerSessionExportFailCommand(ctx, sessionExportHub)
+  registerSessionImportCommand(ctx, sessionImportHub)
 
   ctx.systemPrompt.section({ name: 'mol4agent', order: 80, text: MOL_PROMPT })
   ctx.effect(() => () => {
@@ -61,5 +78,7 @@ export async function apply(ctx: Context): Promise<void> {
     alignHub.dispose()
     tmScoreHub.dispose()
     inspectHub.dispose()
+    sessionExportHub.dispose()
+    sessionImportHub.dispose()
   }, 'mol4agent: viewer request hubs')
 }

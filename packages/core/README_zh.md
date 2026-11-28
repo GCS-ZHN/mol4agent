@@ -59,7 +59,7 @@ Package `exports` 指向 `lib`，npm `files` 只包含 `lib` 和 README；`src/`
 | Import | 导出 |
 |---|---|
 | `@gcszhn/mol4agent-core` | `createMolViewer`、协议类型、format 辅助函数、source 辅助函数、`summarizeStructure`、`compileSelector`、`selectorSchema`、查询辅助函数（`buildInspectResult`、`kindOfEntity`、`countCompIds`） |
-| `@gcszhn/mol4agent-core/protocol` | `MOL_FORMATS`、`StructureData`、`MolCommand`、`StructureSelector`、`StructureSummary`、`InspectRequest` / `InspectResult` / `InspectTarget`、`Mol4AgentError`、`parseColor` / `formatColor` / `COLOR_SYNTAX`，以及 `isMolFormat` / `isStructureData` / `isMolCommandOp` / `isPresetName` / `isInspectDetail` 守卫 |
+| `@gcszhn/mol4agent-core/protocol` | `MOL_FORMATS`、`StructureData`、`MolCommand`、`StructureSelector`、`StructureSummary`、`SessionImportResult`、`InspectRequest` / `InspectResult` / `InspectTarget`、`Mol4AgentError`、`parseColor` / `formatColor` / `COLOR_SYNTAX`，以及 `isMolFormat` / `isStructureData` / `isMolCommandOp` / `isPresetName` / `isInspectDetail` 守卫 |
 | `@gcszhn/mol4agent-core/parse` | `summarizeStructure`、`summarizePdbLike`、`summarizeCif`、`summarizeSdf`、`summarizeMol2`、`summarizeXyz`、`summarizeGro` |
 | `@gcszhn/mol4agent-core/sources` | `SOURCE_DATABASES`、`SOURCE_DATABASE_INFO`、`resolveSource`、`normalizeSourceDb`、`readSourceIndexField`，以及 `isSourceDatabase` 守卫 |
 | `@gcszhn/mol4agent-core/react` | `Mol4AgentViewer`、`Mol4AgentViewerHandle`、`Mol4AgentScene` |
@@ -108,6 +108,8 @@ viewer.dispose()
 | `removeStructure` | `(id: string) => Promise<void>` | 移除一个结构及其 component |
 | `listStructures` | `() => readonly LoadedStructure[]` | 按加载顺序列出场景中的结构 |
 | `summary` | `() => StructureSummary \| undefined` | 当前结构的摘要（若已加载） |
+| `exportSession` | `() => Promise<Uint8Array>` | 把运行中的视图序列化为 Mol* 原生 `.molx` 字节；见[会话](#会话molx) |
+| `importSession` | `(data: Uint8Array) => Promise<SessionImportResult>` | 导入 Mol* 原生 `.molx` 字节并替换场景，返回恢复出的结构与 id |
 | `inspect` | `(request?: InspectRequest) => InspectResult` | 读取已加载结构和 Mol* 当前绘制方式；只读，见[查询](#查询) |
 | `tmScore` | `(request: TmScoreRequest) => TmScoreResult` | 只读计算两个选择的 TM-align RMSD/TM-score，不移动任何结构 |
 | `execute` | `(command: MolCommand) => Promise<CommandResult>` | 执行一条命令；失败返回 `{ ok: false, code, message }` |
@@ -245,7 +247,8 @@ type CommandResult =
 错误码：`INVALID_COMMAND`、`UNSUPPORTED_FORMAT`、`UNSUPPORTED_REPRESENTATION`、
 `REPRESENT_FAILED`、`NO_STRUCTURE`、`LOAD_FAILED`、`CAPTURE_FAILED`、
 `SUMMARY_UNSUPPORTED`、`UNSUPPORTED_SOURCE`、`INVALID_ENTRY_ID`、`DISPOSED`、
-`UNKNOWN_STRUCTURE`、`DUPLICATE_STRUCTURE_ID`、`ALIGN_FAILED`、`TM_SCORE_FAILED`。
+`UNKNOWN_STRUCTURE`、`DUPLICATE_STRUCTURE_ID`、`ALIGN_FAILED`、`TM_SCORE_FAILED`、
+`SESSION_EXPORT_FAILED`、`SESSION_IMPORT_FAILED`。
 
 ## 选择器
 
@@ -352,6 +355,32 @@ emissive / substance，以及基于 script 的 overpaint 图层，暂未解析�
 没有加载结构时 `inspect` 抛 `Mol4AgentError`（`NO_STRUCTURE`）；空选择或空
 focus 是合法的空结果。低分辨率的粗粒化（sphere/gaussian）unit 没有原子层级，
 不会列出。
+
+## 会话（`.molx`）
+
+`exportSession()` 与 `importSession()` 暴露 Mol* **原生**会话工作流，不是重放
+命令日志，也不是只导出状态的 `.molj`。`exportSession` 调用 Mol* 的
+`serialize({ type: 'molx' })`，生成的压缩包包含 `state.json` 以及 Mol* 挂到
+状态上的输入数据（包括本地打开的结构）。导入会校验压缩包、安装 assets，并调用
+Mol* 的 `setStateSnapshot`，恢复表示、配色、可见性、镜头、测量、标签、选择以及
+多结构场景。
+
+```ts
+const bytes = await viewer.exportSession()
+const restored = await viewer.importSession(bytes)
+// restored: { format: 'molx', version: '5.13.1', size, structures: LoadedStructure[] }
+```
+
+core 只接收/返回字节，文件路径与下载由适配包负责。mol4agent 导出的会话会在结构
+transform 上带 `mol4agent-structure-id:` / `mol4agent-structure-format:` 标签，
+因此再次导入时保留 agent 侧的 structure id 与 `MolFormat`；纯 Mol* 保存的会话没有
+这些标签，会按层级顺序得到确定性的 id（`structure`、`structure-2`……）并从解析器
+推断格式。导入会替换当前场景；损坏的压缩包、缺少 `state.json`、空快照和恢复失败
+都会以 `SESSION_IMPORT_FAILED` 报错；没有结构时导出报 `NO_STRUCTURE`，序列化
+失败报 `SESSION_EXPORT_FAILED`。
+
+Mol* 官方 UI 的 Screenshot / State 面板本身提供 `.molx` 的 **Save Session** /
+**Open**；适配包用这些 core API 提供 agent 工具，也可以再包一层下载/上传流程。
 
 ## 摘要
 
@@ -498,7 +527,7 @@ sequenceDiagram
 
 ## 状态
 
-- `protocol`、`formats`、`parse/*`、`sources`、`viewer`、`select`、`react` 均已
+- `protocol`、`formats`、`parse/*`、`sources`、`viewer`、`select`、`session`、`react` 均已
   实现并通过 typecheck。
 - 在 headless Chrome + SwiftShader 下用真实 1CRN PDB/CIF、1ATP 和 PubChem
   aspirin SDF 验证过：官方 UI、加载、cartoon/polymer-and-ligand、配体高亮、

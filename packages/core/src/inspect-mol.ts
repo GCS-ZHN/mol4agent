@@ -9,8 +9,8 @@
  *
  * @module @gcszhn/mol4agent-core/inspect-mol
  */
-import { Structure, StructureElement, StructureProperties, Unit } from 'molstar/lib/mol-model/structure'
-import type { Vec3 } from 'molstar/lib/mol-math/linear-algebra'
+import { Structure, StructureElement, StructureProperties, Unit } from 'molstar/lib/mol-model/structure.js'
+import type { Vec3 } from 'molstar/lib/mol-math/linear-algebra.js'
 import { centroid, kindOfEntity, type ResidueRecord } from './inspect.ts'
 import type { InspectAtom, InspectVector } from './protocol.ts'
 

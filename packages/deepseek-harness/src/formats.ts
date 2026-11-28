@@ -35,11 +35,14 @@ const BASE_EXTENSIONS = Object.keys(EXTENSION_FORMATS)
 /** Gzip variants claimed by the previewer, e.g. `pdb.gz`. */
 export const GZIP_EXTENSIONS: readonly string[] = BASE_EXTENSIONS.map(extension => `${extension}.${GZIP_SUFFIX}`)
 
+/** Native Mol* session suffix; opened through `viewer.importSession`, not `load`. */
+export const MOLX_EXTENSION = 'molx'
+
 /** Every suffix the document preview claims, in display order. */
-export const PREVIEW_EXTENSIONS: readonly string[] = [...BASE_EXTENSIONS, ...GZIP_EXTENSIONS]
+export const PREVIEW_EXTENSIONS: readonly string[] = [...BASE_EXTENSIONS, ...GZIP_EXTENSIONS, MOLX_EXTENSION]
 
 /** Suffixes whose bytes are not text; used for DSH's binary classification. */
-export const BINARY_EXTENSIONS: readonly string[] = ['bcif', ...GZIP_EXTENSIONS]
+export const BINARY_EXTENSIONS: readonly string[] = ['bcif', ...GZIP_EXTENSIONS, MOLX_EXTENSION]
 
 /**
  * Map a file name or path to a content format.
@@ -58,6 +61,11 @@ export function formatOfFile(fileNameOrPath: string): MolFormat | undefined {
   const dot = base.lastIndexOf('.')
   if (dot < 0) return undefined
   return EXTENSION_FORMATS[base.slice(dot + 1)]
+}
+
+/** Whether a path names a native Mol* `.molx` session. */
+export function isMolxFile(fileNameOrPath: string): boolean {
+  return /\.molx$/iu.test(fileNameOrPath.replaceAll('\\', '/'))
 }
 
 /** Whether a path is explicitly gzip-encoded. */

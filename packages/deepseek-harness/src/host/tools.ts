@@ -8,8 +8,8 @@
  *
  * @module @gcszhn/mol4agent-deepseekharness/host/tools
  */
-import { mkdir, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { mkdir, rename, writeFile } from 'node:fs/promises'
+import { dirname, join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
@@ -32,7 +32,7 @@ import {
 } from '@gcszhn/mol4agent-core/protocol'
 import { SOURCE_DATABASES, resolveSource, type ResolvedSource } from '@gcszhn/mol4agent-core/sources'
 import { summarizeStructure } from '@gcszhn/mol4agent-core/parse'
-import { baseNameOf } from '../formats.ts'
+import { baseNameOf, isMolxFile } from '../formats.ts'
 import { canonicalTabPath } from '../tab-path.ts'
 import { normalizeSelector } from '../selector.ts'
 import { nextStructureId, resolveAddStructureId, structuresOfScene, type MolSceneState, type MolSceneStructure, type MolSessionState } from '../state.ts'
@@ -44,6 +44,13 @@ import { formatInspectResult } from './format-inspect.ts'
 import type { InspectHub } from './inspect.ts'
 import { findInterfaceResidues, type InterfaceResult } from './interface.ts'
 import { resolveMoleculeFile, type ResolvedMoleculeFile } from './paths.ts'
+import type { SessionExportHub, SessionImportHub } from './session.ts'
+import {
+  SessionPathError,
+  inspectSessionFile,
+  resolveSessionExportPath,
+  resolveSessionImportPath,
+} from './session-path.ts'
 
 export interface MolToolOptions {
   readonly hub: CaptureHub
@@ -52,6 +59,9 @@ export interface MolToolOptions {
   readonly tmScoreHub: TmScoreHub
   readonly tmScoreTimeoutMs: number
   readonly inspectHub: InspectHub
+  readonly sessionExportHub: SessionExportHub
+  readonly sessionImportHub: SessionImportHub
+  readonly sessionTimeoutMs: number
   /** Read a tab page scene; defaults to the projection's active tab. */
   readonly sceneOf: (session: Session, tab?: string) => MolSceneState | undefined
   readonly maxFileBytes: number
@@ -212,27 +222,86 @@ export function registerTools(ctx: Context, options: MolToolOptions): void {
 
   ctx.tools.register(defineTool({
     name: 'mol_open',
-    description: 'Open a molecular structure in a new or existing tab page (keyed by its canonical `/`-separated absolute path) and make it the active tab. '
-      + 'The page opens automatically and the result includes the tab page id. Optionally set the representation/color and highlight a selection.',
+    description: 'Open a molecular structure or a native Mol* .molx session in a new or existing tab page '
+      + '(keyed by its canonical `/`-separated absolute path) and make it the active tab. '
+      + 'A .molx open always creates/uses its own session tab and restores the bundled structures, '
+      + 'representations, colours, camera, measurements, labels, and selections. '
+      + 'The page opens automatically and the result includes the tab page id.',
     parameters: {
-      path: { type: 'string', required: true, description: 'Structure file path, absolute or relative to the session working directory.' },
-      type: { type: 'string', enum: REPRESENTATION_TYPES, description: 'Representation type. Defaults to cartoon.' },
-      color: { type: 'string', enum: COLOR_THEMES, description: 'Color theme. Defaults to chain-id.' },
+      path: { type: 'string', required: true, description: 'Structure or .molx session path, absolute or relative to the session working directory.' },
+      type: { type: 'string', enum: REPRESENTATION_TYPES, description: 'Optional representation type; defaults to the adapter preset for a structure and leaves the session style alone for .molx.' },
+      color: { type: 'string', enum: COLOR_THEMES, description: 'Optional color theme; defaults to chain-id for a structure and leaves the session style alone for .molx.' },
       colorParams: { type: 'json', description: 'Optional color theme params. For a uniform color pass {"value": "red"}, {"value": "#ff0000"}, or {"value": 16711680}.' },
       select: { type: 'json', description: `Optional selection to highlight after loading. ${SELECTOR_HELP}` },
       focus: { type: 'boolean', description: 'Focus the camera on the selection (or the whole structure when no selection is given).' },
     },
     isConcurrencySafe: () => false,
     output: {
-      schema: { type: 'string' },
-      render: (_args, text) => [{ type: 'text', text }],
+      schema: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          text: { type: 'string', required: true },
+          session: { type: 'json' },
+        },
+      },
+      render: (_args, value) => [{ type: 'text', text: value.text }],
+      presentationMeta: (_args, value) => (value.session === undefined
+        ? {}
+        : { mol4agentImport: value.session }) as never,
     },
     async execute(args, exec) {
       const agent = requireAgent(exec)
-      const file = await resolveMoleculeFile(ctx, agent, args.path, options.maxFileBytes, exec.signal)
       if (args.select !== undefined) assertSelector(args.select)
       if (args.colorParams !== undefined) assertColorParams(args.colorParams)
-      return `${describeFile(file)}\n\n<viewer>Opened in the sidebar preview. Tab page: ${escapeAttribute(canonicalTabPath(file.absolutePath))}. Primary structure id: structure. Pass the tab path as tab to operate this page after opening another.</viewer>`
+      if (isMolxFile(args.path)) {
+        const cwd = await ctx.workingDirectory.ensure(agent, exec.signal)
+        let sourcePath: string
+        try {
+          sourcePath = resolveSessionImportPath(cwd, args.path)
+        } catch (reason) {
+          throw new ToolArgsError([reason instanceof Error ? reason.message : String(reason)])
+        }
+        let info
+        try {
+          info = await inspectSessionFile(sourcePath, options.maxFileBytes)
+        } catch (reason) {
+          throw new ToolArgsError([reason instanceof Error ? reason.message : String(reason)])
+        }
+        const answer = await options.sessionImportHub.wait(
+          agent.id,
+          String(exec.callId),
+          options.sessionTimeoutMs,
+          exec.signal,
+        )
+        if (!answer.ok) throw new ToolArgsError([answer.message])
+        const tab = canonicalTabPath(info.absolutePath)
+        const structures = answer.structures.map(structure => ({
+          id: structure.id,
+          path: structure.path,
+          label: structure.label,
+          format: structure.format,
+        }))
+        const list = structures.length === 0
+          ? 'the session contains no molecular structures'
+          : structures.map(structure => `- ${structure.id}: ${structure.label} (${structure.format})`).join('\n')
+        return {
+          text: `Opened Mol* session ${tab} (${answer.size > 0 ? answer.size : info.size} bytes, Mol* ${answer.version}).\n`
+            + `${structures.length} structure${structures.length === 1 ? '' : 's'} restored:\n${list}\n`
+            + 'Pass the tab path as tab to operate this page after opening another.',
+          session: {
+            tab,
+            sourcePath,
+            version: answer.version,
+            size: answer.size > 0 ? answer.size : info.size,
+            structures,
+          },
+        }
+      }
+      const file = await resolveMoleculeFile(ctx, agent, args.path, options.maxFileBytes, exec.signal)
+      return {
+        text: `${describeFile(file)}\n\n<viewer>Opened in the sidebar preview. Tab page: ${escapeAttribute(canonicalTabPath(file.absolutePath))}. Primary structure id: structure. Pass the tab path as tab to operate this page after opening another.</viewer>`,
+      }
     },
   }))
 
@@ -408,6 +477,77 @@ export function registerTools(ctx: Context, options: MolToolOptions): void {
           .map((structure, index) => `${index === 0 ? '*' : '-'} ${structure.id}: ${structure.label} (${structure.format})`)
           .join('\n')
         + '\n</structures>'
+    },
+  }))
+
+  ctx.tools.register(defineTool({
+    name: 'mol_export_session',
+    description: 'Save the active viewer tab page as a native Mol* .molx session file. '
+      + 'The session includes the loaded structure data (also local files), multiple structures, '
+      + 'representations, colours, visibility, camera, measurements, labels, and selections. '
+      + 'Use it to preserve or hand off an interactive scene; reopen the `.molx` with mol_open '
+      + 'or the official Mol* Open/Session controls.',
+    parameters: {
+      tab: { type: 'string', description: TAB_HELP },
+      path: {
+        type: 'string',
+        description: 'Destination .molx path, absolute or relative to the session working directory. '
+          + 'Defaults to .mol4agent/sessions/session-<timestamp>.molx. A directory or a path without '
+          + 'a suffix gets .molx appended.',
+      },
+    },
+    isConcurrencySafe: () => false,
+    output: {
+      schema: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          path: { type: 'string', required: true },
+          size: { type: 'number', required: true },
+        },
+      },
+      render: (_args, value) => [{
+        type: 'text',
+        text: `Saved the ${value.size}-byte Mol* session to ${value.path}.`,
+      }],
+    },
+    async execute(args, exec) {
+      const agent = requireAgent(exec)
+      const scene = requireScene(options, agent, args.tab, 'exporting a session')
+      const cwd = await ctx.workingDirectory.ensure(agent, exec.signal)
+      let targetPath: string
+      try {
+        targetPath = resolveSessionExportPath(cwd, args.path)
+      } catch (reason) {
+        if (reason instanceof SessionPathError) throw new ToolArgsError([reason.message])
+        throw reason
+      }
+      const delivery = await options.sessionExportHub.wait(
+        agent.id,
+        String(exec.callId),
+        options.sessionTimeoutMs,
+        exec.signal,
+      )
+      if (!delivery.ok) throw new ToolArgsError([delivery.message])
+      const bytes = delivery.bytes
+      if (bytes.byteLength > options.maxFileBytes) {
+        throw new ToolArgsError([
+          `the session is too large to save (${bytes.byteLength} bytes; limit ${options.maxFileBytes})`,
+          'close the tab and export a smaller scene, or raise the adapter limit',
+        ])
+      }
+      try {
+        await mkdir(dirname(targetPath), { recursive: true })
+        const safeCallId = String(exec.callId).replace(/[^A-Za-z0-9_-]/gu, '')
+        const temporary = `${targetPath}.${safeCallId || 'export'}.tmp`
+        await writeFile(temporary, bytes, { signal: exec.signal })
+        await rename(temporary, targetPath)
+      } catch (reason) {
+        throw new ToolArgsError([
+          `could not write ${targetPath}: ${reason instanceof Error ? reason.message : String(reason)}`,
+        ])
+      }
+      return { path: targetPath, size: bytes.byteLength }
     },
   }))
 
@@ -643,6 +783,9 @@ async function assertChain(
   signal: AbortSignal,
 ): Promise<void> {
   if (chain === undefined) return
+  // An imported session's structures only exist in the restored Mol* state;
+  // there is no structure file to read chains from, so let Mol* validate.
+  if (isMolxFile(structure.path)) return
   const file = await resolveMoleculeFile(ctx, agent, structure.path, maxFileBytes, signal)
   let chains: readonly string[] = []
   try {

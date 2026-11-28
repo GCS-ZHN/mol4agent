@@ -61,7 +61,7 @@ Package `exports` point at `lib`, and the npm `files` allowlist includes only
 | Import | Exports |
 |---|---|
 | `@gcszhn/mol4agent-core` | `createMolViewer`, protocol types, format helpers, source helpers, `summarizeStructure`, `compileSelector`, `selectorSchema`, inspection helpers (`buildInspectResult`, `kindOfEntity`, `countCompIds`) |
-| `@gcszhn/mol4agent-core/protocol` | `MOL_FORMATS`, `StructureData`, `MolCommand`, `StructureSelector`, `StructureSummary`, `InspectRequest` / `InspectResult` / `InspectTarget`, `Mol4AgentError`, `parseColor` / `formatColor` / `COLOR_SYNTAX`, and the `isMolFormat` / `isStructureData` / `isMolCommandOp` / `isPresetName` / `isInspectDetail` guards |
+| `@gcszhn/mol4agent-core/protocol` | `MOL_FORMATS`, `StructureData`, `MolCommand`, `StructureSelector`, `StructureSummary`, `SessionImportResult`, `InspectRequest` / `InspectResult` / `InspectTarget`, `Mol4AgentError`, `parseColor` / `formatColor` / `COLOR_SYNTAX`, and the `isMolFormat` / `isStructureData` / `isMolCommandOp` / `isPresetName` / `isInspectDetail` guards |
 | `@gcszhn/mol4agent-core/parse` | `summarizeStructure`, `summarizePdbLike`, `summarizeCif`, `summarizeSdf`, `summarizeMol2`, `summarizeXyz`, `summarizeGro` |
 | `@gcszhn/mol4agent-core/sources` | `SOURCE_DATABASES`, `SOURCE_DATABASE_INFO`, `resolveSource`, `normalizeSourceDb`, `readSourceIndexField`, and the `isSourceDatabase` guard |
 | `@gcszhn/mol4agent-core/react` | `Mol4AgentViewer`, `Mol4AgentViewerHandle`, `Mol4AgentScene` |
@@ -110,6 +110,8 @@ stylesheet once per viewer and removes it on `dispose()`.
 | `removeStructure` | `(id: string) => Promise<void>` | Remove one structure and its components |
 | `listStructures` | `() => readonly LoadedStructure[]` | Structures in the scene, in load order |
 | `summary` | `() => StructureSummary \| undefined` | Summary of the most recently loaded structure |
+| `exportSession` | `() => Promise<Uint8Array>` | Serialize the live viewer to native Mol* `.molx` bytes; see [Sessions](#sessions-molx) |
+| `importSession` | `(data: Uint8Array) => Promise<SessionImportResult>` | Restore native Mol* `.molx` bytes, replacing the scene; returns the restored structures and ids |
 | `inspect` | `(request?: InspectRequest) => InspectResult` | Read the loaded structure and the way Mol* currently draws it; read-only, see [Inspection](#inspection) |
 | `tmScore` | `(request: TmScoreRequest) => TmScoreResult` | Compute TM-align RMSD/TM-score for two selections without moving either; read-only |
 | `execute` | `(command: MolCommand) => Promise<CommandResult>` | Run one command; failures are returned as `{ ok: false, code, message }` |
@@ -250,7 +252,8 @@ type CommandResult =
 Error codes: `INVALID_COMMAND`, `UNSUPPORTED_FORMAT`, `UNSUPPORTED_REPRESENTATION`,
 `REPRESENT_FAILED`, `NO_STRUCTURE`, `LOAD_FAILED`, `CAPTURE_FAILED`,
 `SUMMARY_UNSUPPORTED`, `UNSUPPORTED_SOURCE`, `INVALID_ENTRY_ID`, `DISPOSED`,
-`UNKNOWN_STRUCTURE`, `DUPLICATE_STRUCTURE_ID`, `ALIGN_FAILED`, `TM_SCORE_FAILED`.
+`UNKNOWN_STRUCTURE`, `DUPLICATE_STRUCTURE_ID`, `ALIGN_FAILED`, `TM_SCORE_FAILED`,
+`SESSION_EXPORT_FAILED`, `SESSION_IMPORT_FAILED`.
 
 ## Selectors
 
@@ -366,6 +369,41 @@ resolved yet.
 `inspect` throws `Mol4AgentError` with `NO_STRUCTURE` when nothing is loaded. An
 empty selection or focus is a valid empty result. Low-resolution coarse
 (sphere/gaussian) units have no atom hierarchy and are not listed.
+
+## Sessions (`.molx`)
+
+`exportSession()` and `importSession()` expose Mol*'s **native** session
+workflow. They do not replay the command log and they do not write a state-only
+`.molj`: `exportSession` calls Mol*'s snapshot serializer with
+`{ type: 'molx' }`, so the archive contains `state.json` plus the input data
+Mol* attached to the state (locally opened structures included). Import
+validates the archive, installs its assets, and calls Mol*'s
+`setStateSnapshot`, restoring representations, colours, visibility, camera,
+measurements, labels, selections, and multiple structures.
+
+```ts
+const bytes = await viewer.exportSession()
+// ... write bytes anywhere the adapter allows (.molx) ...
+
+const restored = await viewer.importSession(bytes)
+// restored: { format: 'molx', version: '5.13.1', size, structures: LoadedStructure[] }
+```
+
+The format is an adapter concern: core only accepts or returns bytes. A
+mol4agent-written session preserves each structure's agent-facing id and
+`MolFormat`, because core tags structure transforms with
+`mol4agent-structure-id:` / `mol4agent-structure-format:`; the next viewer
+recovers them in hierarchy order. A session saved by plain Mol* has no tags, so
+its structures get deterministic ids (`structure`, `structure-2`, ...) and the
+format inferred from the parser that built each one. Import replaces the current
+scene; a failed or external session never leaves a half-restored hierarchy.
+Corrupt archives, missing `state.json`, empty snapshots, and restore failures
+raise `SESSION_IMPORT_FAILED`; a missing structure makes export fail with
+`NO_STRUCTURE`, and serialization failures raise `SESSION_EXPORT_FAILED`.
+
+Mol*'s official UI already offers **Save Session** / **Open** for `.molx` in
+the viewport's Screenshot / State panel; adapters use these APIs for their
+agent tools and can expose their own download/upload path.
 
 ## Summaries
 
@@ -518,8 +556,8 @@ sequenceDiagram
 
 ## Status
 
-- `protocol`, `formats`, `parse/*`, `sources`, `viewer`, `select`, `react` are
-  implemented and typechecked.
+- `protocol`, `formats`, `parse/*`, `sources`, `viewer`, `select`, `session`,
+  `react` are implemented and typechecked.
 - Verified in headless Chrome + SwiftShader with real 1CRN PDB/CIF, 1ATP, and a
   PubChem aspirin SDF: official UI, load, cartoon/polymer-and-ligand, ligand
   highlight, focus, and PNG capture.
