@@ -217,6 +217,8 @@ test('loads two structures, aligns them, and captures a PNG', { timeout: 150_000
   assert.deepEqual(result.afterRemove.map(structure => structure.id), ['reference'])
   assert.equal(result.afterRemoveDiagnostics.structures, 1)
   assert.equal(result.removed.ok, true, JSON.stringify(result.removed))
+  assert.equal(result.singleSnapshotClass, true, 'single-snapshot session must set the hide class')
+  assert.equal(result.snapshotHidden, true, 'single-snapshot selector must be hidden')
 
   const png = Buffer.from(result.png, 'base64')
   await writeFile(capturePath, png)

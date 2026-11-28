@@ -57,6 +57,17 @@ import {
   type ImportedSession,
 } from './session.ts'
 
+/**
+ * Mol* renders its snapshot selector/pager in the viewport's top-left corner
+ * whenever the plugin has at least one snapshot entry. A `.molx` always has
+ * one, so a restored session would otherwise show a raw `[1/1] <timestamp>`
+ * control. Hide it only for single-snapshot sessions; multi-snapshot sessions
+ * keep the native pager and playback controls.
+ */
+const SINGLE_SNAPSHOT_CSS = `
+.mol4agent-single-snapshot .msp-state-snapshot-viewport-controls { display: none !important; }
+`
+
 export interface MolViewerOptions {
   readonly container: HTMLElement
   readonly theme?: 'light' | 'dark'
@@ -170,7 +181,7 @@ export async function createMolViewer(options: MolViewerOptions): Promise<MolVie
 
   const themeStyle = document.createElement('style')
   themeStyle.dataset.mol4agentTheme = theme
-  themeStyle.textContent = theme === 'dark' ? darkCss : lightCss
+  themeStyle.textContent = (theme === 'dark' ? darkCss : lightCss) + SINGLE_SNAPSHOT_CSS
   document.head.appendChild(themeStyle)
   const removeCss = (): void => { themeStyle.remove() }
 
@@ -230,6 +241,17 @@ export async function createMolViewer(options: MolViewerOptions): Promise<MolVie
   const scene: SceneState = { entries: [] }
   let disposed = false
 
+  const syncSnapshotControls = (): void => {
+    host.classList.toggle(
+      'mol4agent-single-snapshot',
+      plugin.managers.snapshot.state.entries.size <= 1,
+    )
+  }
+  syncSnapshotControls()
+  const snapshotControlsChanged = plugin.managers.snapshot.events.changed.subscribe(() => {
+    if (!disposed) syncSnapshotControls()
+  })
+
   // A human can restore a `.molx` from the official Mol* state panel. Keep the
   // agent-facing scene bookkeeping in sync when Mol* replaces its state outside
   // `importSession`, so later commands reach the restored structures instead of
@@ -246,6 +268,7 @@ export async function createMolViewer(options: MolViewerOptions): Promise<MolVie
     }))
     scene.summary = scene.entries.at(-1)?.summary
     pendingFocus = undefined
+    syncSnapshotControls()
     plugin.canvas3d?.requestDraw()
   })
 
@@ -508,7 +531,7 @@ export async function createMolViewer(options: MolViewerOptions): Promise<MolVie
       if (next === theme) return
       theme = next
       themeStyle.dataset.mol4agentTheme = next
-      themeStyle.textContent = next === 'dark' ? darkCss : lightCss
+      themeStyle.textContent = (next === 'dark' ? darkCss : lightCss) + SINGLE_SNAPSHOT_CSS
       plugin.canvas3d?.setProps({
         renderer: { backgroundColor: Color(resolveColor(themeBackground())) },
       })
@@ -562,6 +585,7 @@ export async function createMolViewer(options: MolViewerOptions): Promise<MolVie
       if (disposed) return
       disposed = true
       snapshotOpened.unsubscribe()
+      snapshotControlsChanged.unsubscribe()
       resizeObserver.disconnect()
       plugin.dispose()
       removeCss()

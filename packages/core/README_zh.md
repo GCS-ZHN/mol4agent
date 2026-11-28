@@ -379,6 +379,10 @@ transform 上带 `mol4agent-structure-id:` / `mol4agent-structure-format:` 标�
 都会以 `SESSION_IMPORT_FAILED` 报错；没有结构时导出报 `NO_STRUCTURE`，序列化
 失败报 `SESSION_EXPORT_FAILED`。
 
+恢复的 `.molx` 会带回 Mol* snapshot 条目。只有单个条目时，viewer 会隐藏 Mol*
+左上角的 snapshot 选择器（`[1/1] <时间戳>`）；多条目会话保留原生选择器、翻页和
+播放控件。
+
 Mol* 官方 UI 的 Screenshot / State 面板本身提供 `.molx` 的 **Save Session** /
 **Open**；适配包用这些 core API 提供 agent 工具，也可以再包一层下载/上传流程。
 

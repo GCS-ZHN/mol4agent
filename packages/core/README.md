@@ -401,6 +401,11 @@ Corrupt archives, missing `state.json`, empty snapshots, and restore failures
 raise `SESSION_IMPORT_FAILED`; a missing structure makes export fail with
 `NO_STRUCTURE`, and serialization failures raise `SESSION_EXPORT_FAILED`.
 
+A restored `.molx` brings Mol* snapshot entries with it. When the session has
+one entry, the viewer hides Mol*'s top-left snapshot selector (the
+`[1/1] <timestamp>` control); sessions with multiple entries keep the native
+selector, paging, and playback controls.
+
 Mol*'s official UI already offers **Save Session** / **Open** for `.molx` in
 the viewport's Screenshot / State panel; adapters use these APIs for their
 agent tools and can expose their own download/upload path.
