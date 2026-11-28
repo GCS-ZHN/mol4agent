@@ -14,6 +14,7 @@ import { AlignHub } from './align.ts'
 import { CaptureHub } from './capture.ts'
 import { InspectHub, TmScoreHub } from './inspect.ts'
 import { SceneStore } from './scene.ts'
+import { SessionExportHub, SessionImportHub } from './session.ts'
 import { registerMolTools } from './tools.ts'
 
 export const VERSION = '0.4.1'
@@ -22,7 +23,7 @@ const INSTRUCTIONS = `mol4agent provides an interactive 3D molecular viewer.
 
 - Use mol_info before choosing chains or residues; never read a whole PDB/mmCIF file as plain text.
 - Use mol_fetch when the user names a database entry instead of a local file; it downloads from RCSB PDB, AlphaFold DB, PubChem, or ChEMBL to target_path. Then call mol_open on the returned path.
-- Use mol_open to display a structure. The viewer appears in the conversation and stays live.
+- Use mol_open to display a structure or a native Mol* .molx session. A .molx always gets its own scene and restores its structures, styles, camera, measurements, labels, and selections. The viewer appears in the conversation and stays live.
 - Use mol_add_structure to load a second structure into the same scene, and mol_list_structures to see ids.
 - Use mol_style, mol_select, mol_focus, and mol_measure to operate the open scene.
 - Use mol_align to superpose one structure onto another; use mol_tmscore for a read-only TM-score
@@ -30,6 +31,11 @@ const INSTRUCTIONS = `mol4agent provides an interactive 3D molecular viewer.
 - Use mol_inspect to read the live viewer state (residues, coordinates, counts, styles, visible colour)
   instead of parsing the structure file; it also sees changes a human made in the Mol* panel.
 - Use mol_capture to return a PNG screenshot; the viewer must be open.
+- Use mol_export_session to save the active scene as a native Mol* .molx session, then
+  mol_open that path to restore it in its own scene. Sessions preserve loaded structure data
+  (including local files), styles, camera, measurements, labels, and selections;
+  mol4agent-exported structure ids are preserved, while a plain Mol* session gets
+  hierarchy-order ids (call mol_list_structures after opening one).
 - Selectors are JSON objects such as {"kind":"ligand"}, {"kind":"chain","chain":"A"},
   {"kind":"residues","chain":"A","start":10,"end":25}, or {"kind":"comp","compId":"ATP"}.
   Add "structureId" to disambiguate structures with identical chain ids.
@@ -42,6 +48,7 @@ export async function createServer(options?: {
   readonly inspectTimeoutMs?: number
   readonly alignTimeoutMs?: number
   readonly tmScoreTimeoutMs?: number
+  readonly sessionTimeoutMs?: number
   readonly maxFileBytes?: number
   readonly fetchTimeoutMs?: number
   readonly fetchImpl?: typeof fetch
@@ -58,6 +65,8 @@ export async function createServer(options?: {
     inspects: new InspectHub(),
     tmscores: new TmScoreHub(),
     aligns: new AlignHub(),
+    sessions: new SessionExportHub(),
+    sessionImports: new SessionImportHub(),
     viewerHtml,
     maxFileBytes: options?.maxFileBytes ?? 64 * 1024 * 1024,
     fetchTimeoutMs: options?.fetchTimeoutMs ?? readPositiveInt('MOL4AGENT_FETCH_TIMEOUT_MS', 30_000),
@@ -65,6 +74,7 @@ export async function createServer(options?: {
     inspectTimeoutMs: options?.inspectTimeoutMs ?? readPositiveInt('MOL4AGENT_INSPECT_TIMEOUT_MS', 30_000),
     alignTimeoutMs: options?.alignTimeoutMs ?? readPositiveInt('MOL4AGENT_ALIGN_TIMEOUT_MS', 60_000),
     tmScoreTimeoutMs: options?.tmScoreTimeoutMs ?? readPositiveInt('MOL4AGENT_TMSCORE_TIMEOUT_MS', 30_000),
+    sessionTimeoutMs: options?.sessionTimeoutMs ?? readPositiveInt('MOL4AGENT_SESSION_TIMEOUT_MS', 45_000),
     captureWidth: readPositiveInt('MOL4AGENT_CAPTURE_WIDTH', 1024),
     captureHeight: readPositiveInt('MOL4AGENT_CAPTURE_HEIGHT', 768),
     ...(options?.fetchImpl === undefined ? {} : { fetchImpl: options.fetchImpl }),

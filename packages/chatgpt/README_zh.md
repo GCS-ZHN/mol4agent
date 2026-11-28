@@ -5,7 +5,7 @@
 mol4agent 的 ChatGPT/Codex 适配器：用 MCP App 在会话里放一个 Mol* 官方 3D 页面，
 agent 通过 `mol_*` 工具直接操作它。
 
-- **agent 打开 3D 页面**：`mol_open` 在会话卡片（可展开到侧栏）里渲染结构，
+- **agent 打开 3D 页面**：`mol_open` 在会话卡片（可展开到侧栏）里渲染结构或 Mol* 原生 `.molx` 会话，
   而不是把整份 PDB 文本塞回上下文。
 - **数据库抓取**：`mol_fetch` 可按条目 id 把 PDB 条目（PDB/mmCIF/BinaryCIF）、
   AlphaFold DB 预测、PubChem 化合物和 ChEMBL 分子下载到工作区，不必先有本地文件。
@@ -19,6 +19,9 @@ agent 通过 `mol_*` 工具直接操作它。
   `mol_tmscore` 只评分、不移动任何结构。
 - **实时感知**：`mol_inspect` 读取运行中的 Mol* 页面，包括按 selection entry
   分组的统计、表示样式、基础颜色，以及叠加 selection/overpaint 后的可见颜色。
+- **Mol* 原生会话**：`mol_export_session` 把活跃场景序列化为可移植的 `.molx`
+  （结构数据、样式、镜头、测量、标签、选择）；`mol_open` 该路径会在独立场景中
+  恢复它。文件树也会用同一个 viewer 打开 `.molx` 会话。
 - **截图回传**：`mol_capture` 阻塞等待打开页渲染视口，把 PNG 放回工具结果，
   同时保存到 `.mol4agent/captures/`。
 - **与 DSH 相同的分子语义**：适配器把相同的 `MolFormat`、选择器、命令、
@@ -78,6 +81,20 @@ Codex 支持 **MCP extension file viewer**。插件把 `mol_view_file` 注册为
 弹出提示，在 **Settings → File type handlers** 把 `.pdb` 设为
 **Structure preview**。内置文本/代码预览仍可从 **Open with** 选择。
 
+### Mol* 原生会话
+
+`mol_export_session` 入队一个导出请求，已挂载的 agent 卡片从长轮询里 claim，
+调用 `viewer.exportSession()`，通过 `mol_session_export_deliver` 上传字节，由
+server 写入 `.molx`。Mol* 官方 Screenshot / State 面板也提供 **Save Session**，
+可供人工下载。
+
+`mol_open` 打开 `.molx` 时在 server 上创建新的 agent 场景并立即返回；新的
+MCP App 卡片是在工具结果到达后才挂载的。app 从
+`mol4agent://session/{sceneId}` 取字节，用 `viewer.importSession()` 恢复，并通过
+`mol_session_import_deliver` 回报恢复出的 structure id；server 把这些 id 记录到
+场景上。卡片重新挂载时会用保存的会话字节重新导入，因此刷新页面后场景仍在。
+文件树里选中 `.molx` 时，`mol_view_file` 用同样的方式创建一个独立文件场景。
+
 ### 每个 tab 独立场景 + 独立长轮询
 
 store 保留一个**活跃 agent scene** 和多个独立的 **file-viewer scene**。
@@ -121,7 +138,7 @@ store 保留一个**活跃 agent scene** 和多个独立的 **file-viewer scene*
 | `mol_info` | `path` | 汇总链/残基/原子/配体，不打开页面。 |
 | `mol_interface` | `path`、`chainsA`、`chainsB`、`cutoff?` | 找两组链之间的界面残基（默认 8 Å），仅 PDB-like。 |
 | `mol_fetch` | `entry_id`、`target_path`、`source_db?` | 从在线数据库下载结构并保存到 `target_path`。`source_db` 默认 `rcsb-pdb`，见[数据库来源](#数据库来源)。目标为目录（或以 `/` 结尾）时自动追加来源文件名；无后缀的路径补上来源后缀。返回保存路径和结构摘要。 |
-| `mol_open` | `path`、`type?`、`color?`、`colorParams?`、`select?`、`focus?` | 打开场景、渲染 MCP App 卡片，可选高亮/聚焦。 |
+| `mol_open` | `path`、`type?`、`color?`、`colorParams?`、`select?`、`focus?` | 打开结构或 Mol* 原生 `.molx` 会话，渲染 MCP App 卡片，可选高亮/聚焦。`.molx` 总会得到独立场景并用 Mol* 原生导入器恢复。 |
 | `mol_add_structure` | `path`、`id?`、`type?`、`color?`、`colorParams?`、`focus?` | 向活跃场景追加结构，返回供选择器和对齐工具使用的稳定 id。 |
 | `mol_list_structures` | — | 列出活跃结构的 id、标签和格式。 |
 | `mol_remove_structure` | `structureId` | 从场景移除一个结构，其他结构和 tab 保持打开。 |
@@ -133,11 +150,14 @@ store 保留一个**活跃 agent scene** 和多个独立的 **file-viewer scene*
 | `mol_align` | `reference`、`target`、`method?`、`referenceChain?`、`targetChain?` | 用 `tm-align`（默认）或 `sequence` 把 `target` 叠到 `reference` 上，返回 RMSD、对齐长度和 TM-score。 |
 | `mol_tmscore` | `reference`、`target` | 只读 TM-align 比较两个选择集，不移动结构。 |
 | `mol_capture` | `width?`、`height?`、`transparent?` | 从打开页返回 PNG，并保存到 `.mol4agent/captures/`。 |
+| `mol_export_session` | `path?` | 用 Mol* 原生 `.molx` 序列化活跃场景并保存。默认 `.mol4agent/sessions/session-<timestamp>.molx`；目录或无后缀路径会补 `.molx`。 |
 | `mol_view_file` | `file` | 文件树入口；在结构预览中打开选中的文件。模型不可调用。 |
 
 app/宿主专用内部工具：`mol_viewer_poll`、`mol_capture_deliver`、
 `mol_capture_fail`、`mol_inspect_deliver`、`mol_inspect_fail`、
-`mol_tmscore_deliver`、`mol_tmscore_fail`、`mol_align_deliver`，以及文件树
+`mol_tmscore_deliver`、`mol_tmscore_fail`、`mol_align_deliver`、
+`mol_session_export_deliver`、`mol_session_export_fail`、
+`mol_session_import_deliver`、`mol_session_import_fail`，以及文件树
 入口 `mol_view_file`。
 
 `color` 选择 Mol* 颜色主题；`colorParams.value` 只影响 `uniform` 主题。
@@ -246,6 +266,9 @@ codex plugin add mol4agent@mol4agent-local
 - **截图需要 viewer**：`mol_capture` 复用 `mol_open` 已挂载的 agent tab。
   该 tab 被关闭时先用 `mol_open` 重新打开，再重试截图。宿主禁止
   app→tool 调用时才会超时。
+- **会话工具需要 viewer**：`mol_export_session` 复用已挂载的 agent tab；关闭后
+  先用 `mol_open` 重新打开。45 秒超时。打开 `.molx` 会立即返回，由新卡片导入；
+  `.molx` 文件上限 64 MiB。
 - **依赖宿主 `serverTools`**：实时更新和截图需要宿主允许 app 回调 server；
   受限宿主只能显示静态场景。
 - BCIF 可渲染，但 `mol_info` 暂不能从原始字节汇总。

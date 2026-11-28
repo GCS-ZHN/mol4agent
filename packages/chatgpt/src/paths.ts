@@ -134,3 +134,46 @@ export async function resolveMoleculeFile(
     bytes,
   }
 }
+
+/** One native Mol* `.molx` file read from the workspace. */
+export interface ResolvedSessionFile {
+  readonly absolutePath: string
+  readonly label: string
+  readonly bytes: Uint8Array
+}
+
+/**
+ * Resolve and read one `.molx` session path.
+ *
+ * This is deliberately separate from `resolveMoleculeFile`: `.molx` is a
+ * session archive, not a `MolFormat`, so it never goes through format
+ * detection. The compressed size and zip signature are checked before the
+ * app receives the bytes.
+ */
+export async function resolveSessionFile(
+  server: McpServer,
+  requestedPath: string,
+  maxFileBytes: number,
+  signal: AbortSignal,
+): Promise<ResolvedSessionFile> {
+  const requested = requestedPath.trim()
+  if (requested === '') throw new Error('path must be a non-empty string')
+  const root = await workspaceRoot(server, signal)
+  const absolutePath = isAbsolute(requested) ? requested : resolve(root, requested)
+  if (!/\.molx$/iu.test(absolutePath.replaceAll('\\', '/'))) {
+    throw new Error(`expected a .molx session path, received ${requested}`)
+  }
+  let info
+  try {
+    info = await stat(absolutePath)
+  } catch (reason) {
+    throw new Error(`cannot read ${absolutePath}: ${reason instanceof Error ? reason.message : String(reason)}`)
+  }
+  if (!info.isFile()) throw new Error(`not a regular file: ${absolutePath}`)
+  if (info.size > maxFileBytes) throw new Error(`file is too large (${info.size} bytes; limit ${maxFileBytes})`)
+  const bytes = new Uint8Array(await readFile(absolutePath, { signal }))
+  if (!(bytes[0] === 0x50 && bytes[1] === 0x4b)) {
+    throw new Error(`not a Mol* .molx zip archive: ${absolutePath}`)
+  }
+  return { absolutePath, label: baseNameOf(absolutePath), bytes }
+}

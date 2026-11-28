@@ -8,10 +8,11 @@
  * @module @gcszhn/mol4agent-chatgpt/client
  */
 import { App, PostMessageTransport } from '@modelcontextprotocol/ext-apps'
-import { createMolViewer, type MolViewer } from '@gcszhn/mol4agent-core'
+import { createMolViewer, type MolViewer, type SessionImportResult } from '@gcszhn/mol4agent-core'
 import type { CommandResult, MolFormat } from '@gcszhn/mol4agent-core/protocol'
 import type { SceneSnapshot, SceneSource, SceneStructureSnapshot } from '../scene.ts'
 import type { PendingCapture } from '../capture.ts'
+import type { PendingSessionExport } from '../session.ts'
 import { gunzipBytes } from './gzip.ts'
 import type { PendingInspect, PendingTmScore } from '../inspect.ts'
 import { encodeInspectAnswer, encodeTmScoreAnswer } from './inspect.ts'
@@ -21,11 +22,14 @@ interface PollResult {
   readonly capture: PendingCapture | null
   readonly inspect: PendingInspect | null
   readonly tmscore: PendingTmScore | null
+  readonly sessionExport: PendingSessionExport | null
   readonly timedOut: boolean
   readonly missing?: boolean
 }
 
 const MAX_STRUCTURE_BYTES = 64 * 1024 * 1024
+const MAX_SESSION_BYTES = 64 * 1024 * 1024
+const SESSION_URI_PREFIX = 'mol4agent://session/'
 
 const app = new App(
   { name: 'mol4agent', version: '0.4.1' },
@@ -46,6 +50,7 @@ let viewer: MolViewer | null = null
 let theme: 'light' | 'dark' = 'dark'
 let loadedSceneId: string | null = null
 let loadedStructureIds: string[] = []
+let loadedSessionId: string | null = null
 let appliedCommands = 0
 let currentSceneId = ''
 let currentRevision = -1
@@ -196,12 +201,17 @@ async function pollLoop(): Promise<void> {
         const tmscore = poll.tmscore
         await enqueue(() => deliverTmScore(tmscore))
       }
+      if (poll?.sessionExport !== null && poll?.sessionExport !== undefined) {
+        const sessionExport = poll.sessionExport
+        await enqueue(() => deliverSessionExport(sessionExport))
+      }
       if (
         poll?.timedOut === true
         && !poll.scene
         && !poll.capture
         && !poll.inspect
         && !poll.tmscore
+        && !poll.sessionExport
       ) {
         await sleep(100)
       }
@@ -243,17 +253,49 @@ async function applyScene(scene: SceneSnapshot): Promise<boolean> {
     else if (scene.sceneId !== boundSceneId) return false
     if (scene.sceneId === currentSceneId && scene.revision < currentRevision) return false
     const currentViewer = await ensureViewer()
-    if (scene.sceneId !== loadedSceneId) {
-      showStatus(`Loading ${scene.label}…`)
-      const primary = primaryStructureOf(scene)
-      const data = await readStructure(scene, primary)
-      await currentViewer.load(
-        { data, format: primary.format, label: primary.label },
-        { id: primary.id },
-      )
-      loadedSceneId = scene.sceneId
-      loadedStructureIds = [primary.id]
+    if (scene.session === undefined && loadedSessionId !== null) {
+      // The server restored the previous scene after a failed import; force a
+      // fresh primary load instead of leaving the imported pixels on screen.
+      loadedSessionId = null
+      loadedSceneId = null
+      loadedStructureIds = []
       appliedCommands = 0
+    }
+    if (scene.sceneId !== loadedSceneId) {
+      loadedSceneId = scene.sceneId
+      loadedStructureIds = []
+      loadedSessionId = null
+      appliedCommands = 0
+      if (scene.session === undefined) {
+        showStatus(`Loading ${scene.label}…`)
+        const primary = primaryStructureOf(scene)
+        const data = await readStructure(scene, primary)
+        await currentViewer.load(
+          { data, format: primary.format, label: primary.label },
+          { id: primary.id },
+        )
+        loadedStructureIds = [primary.id]
+      }
+    }
+    if (scene.session !== undefined && scene.session.id !== loadedSessionId) {
+      showStatus(`Restoring Mol* session ${scene.label}…`)
+      try {
+        const bytes = await readSession(scene)
+        const imported = await currentViewer.importSession(bytes)
+        loadedSessionId = scene.session.id
+        loadedStructureIds = imported.structures.map(structure => structure.id)
+        appliedCommands = 0
+        await deliverSessionImport(scene, imported)
+      } catch (reason) {
+        const message = messageOf(reason)
+        await app.callServerTool({
+          name: 'mol_session_import_fail',
+          arguments: { sceneId: scene.sceneId, sessionId: scene.session.id, message },
+        }).catch(() => {})
+        throw reason
+      }
+    } else if (scene.session === undefined) {
+      loadedSessionId = null
     }
     for (const structure of scene.structures ?? []) {
       if (loadedStructureIds.includes(structure.id)) continue
@@ -319,6 +361,59 @@ async function readStructure(
     data = await gunzipBytes(raw, MAX_STRUCTURE_BYTES)
   }
   return data
+}
+
+/** Fetch the native `.molx` bytes this scene was restored from. */
+async function readSession(scene: SceneSnapshot): Promise<Uint8Array> {
+  const resource = await withTimeout(
+    app.readServerResource({ uri: `${SESSION_URI_PREFIX}${scene.sceneId}` }),
+    20_000,
+    'timed out reading the Mol* session',
+  )
+  const data = decodeStructure(resource)
+  const bytes = typeof data === 'string' ? new TextEncoder().encode(data) : data
+  if (bytes.byteLength > MAX_SESSION_BYTES) throw new Error('the Mol* session is too large')
+  return bytes
+}
+
+/** Report the structures a session import restored so the server can log them. */
+async function deliverSessionImport(scene: SceneSnapshot, result: SessionImportResult): Promise<void> {
+  const session = scene.session
+  if (session === undefined) return
+  await app.callServerTool({
+    name: 'mol_session_import_deliver',
+    arguments: {
+      sceneId: scene.sceneId,
+      sessionId: session.id,
+      version: result.version,
+      size: result.size,
+      structures: result.structures.map(structure => ({
+        id: structure.id,
+        label: structure.label ?? 'structure',
+        format: structure.format,
+      })),
+    },
+  }).catch(reason => { console.warn('[mol4agent] session import delivery failed', reason) })
+}
+
+/** Serialize the live viewer for a pending `mol_export_session` call. */
+async function deliverSessionExport(request: PendingSessionExport): Promise<void> {
+  try {
+    await applyScene(request.scene)
+    const currentViewer = await ensureViewer()
+    const bytes = await currentViewer.exportSession()
+    await app.callServerTool({
+      name: 'mol_session_export_deliver',
+      arguments: { exportId: request.exportId, data: bytesToBase64(bytes) },
+    })
+  } catch (reason) {
+    const message = messageOf(reason)
+    showStatus(`Could not export the Mol* session.\n${message}`, 'error')
+    await app.callServerTool({
+      name: 'mol_session_export_fail',
+      arguments: { exportId: request.exportId, message },
+    }).catch(() => {})
+  }
 }
 
 async function deliverAlign(
