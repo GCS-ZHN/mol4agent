@@ -514,6 +514,12 @@ test('mol_open on a .molx opens an independent tab and records restored structur
   assert.match(result.content, /Opened Mol\* session/u)
   const listed = await list.execute({}, context)
   assert.match(listed.content, /reference: 1crn\.pdb \(pdb\)/u)
+  // The session tab is named after the `.molx`, not the restored primary
+  // structure; the GUI panel's tab titles come from this label.
+  const afterImport = (await harness.handlers.listScenes!({ sessionID: 'session-open-flow' })) as {
+    scenes: Array<{ path: string; label: string }>
+  }
+  assert.equal(afterImport.scenes.find(candidate => candidate.path.endsWith('scene.molx'))?.label, 'scene.molx')
 })
 
 test('a failed .molx open restores the previous tab scene', async () => {

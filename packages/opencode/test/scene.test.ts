@@ -170,6 +170,9 @@ test('a session import keeps the tab and records restored structures', () => {
     { id: 'target', path: '/scene.molx', label: '1atp.pdb', format: 'pdb', binary: false },
   ], '5.13.1')
   assert.deepEqual(restored?.structures.map(structure => structure.id), ['reference', 'target'])
+  // The tab keeps its `.molx` name; the restored structure labels stay theirs.
+  assert.equal(restored?.label, 'scene.molx')
+  assert.equal(restored?.structures[0]?.label, '1crn.pdb')
   assert.equal(restored?.session?.version, '5.13.1')
   // A stale report for an older session id is ignored.
   assert.equal(store.setImportedStructures('ses', scene.sceneId, 'older', []), null)
@@ -194,6 +197,8 @@ test('openSession creates an independent session tab', () => {
     { id: 'reference', path: '/scene.molx', label: '1crn.pdb', format: 'pdb', binary: false },
   ], '5.13.1')
   assert.deepEqual(restored?.structures.map(structure => structure.id), ['reference'])
+  assert.equal(restored?.label, 'scene.molx')
+  assert.equal(restored?.structures[0]?.label, '1crn.pdb')
   store.closeTab('ses', '/scene.molx')
   assert.equal(store.active('ses'), null)
 })

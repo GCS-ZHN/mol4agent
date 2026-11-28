@@ -334,7 +334,13 @@ export class SceneStore {
     const next: SceneRecord = {
       ...record,
       structures: records,
-      ...(primary === undefined ? {} : { format: primary.format, label: primary.label }),
+      // The tab keeps the label it was opened/imported with (the `.molx` file
+      // name for a session tab), not the first restored structure. Overwriting
+      // it here renames every session tab to the primary structure's label
+      // (for example "7czd.pdb") when the next scene event refreshes the
+      // panel's tab list. Unlike DSH, OpenCode's `importSession` can replace a
+      // non-`.molx` tab, so preserve the label unconditionally.
+      ...(primary === undefined ? {} : { format: primary.format }),
       revision: record.revision + 1,
       session: {
         ...record.session,
