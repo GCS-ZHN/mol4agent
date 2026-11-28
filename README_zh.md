@@ -6,6 +6,7 @@
 
 - **人工打开**：在 harness 的文件预览器里点开 `.pdb` / `.cif` / `.sdf` / `.mol2` / `.xyz` / `.gro`（含 `.gz` 变体），右侧直接显示 Mol* 官方 3D 界面；「打开方式」里仍可切回纯文本/代码。
 - **agent 操作**：LLM 通过 `mol_*` 工具改表示、配色、高亮残基/配体、聚焦镜头、测量、截图，人只看着页面变化。
+- **Mol* 原生会话**：把运行中的场景保存为可移植的 `.molx`（结构、样式、镜头、测量、标签、选择），稍后或在另一个面板里恢复，使用 Mol* 自己的会话格式。
 - **agent 主动打开**：指定文件后页面自动打开该结构。
 - **多结构、叠合与实时检查**：在同一场景追加多个结构，用 Mol* TM-align 或序列引导叠合，按结构 id 独立着色和选择；用只读的 `mol_tmscore` 比较两个选择，用 `mol_inspect` 读取运行中视图的残基、坐标、样式与可见颜色。
 - **跨 harness**：渲染与命令协议在 `@gcszhn/mol4agent-core`，每个 harness 一个薄适配包。
@@ -54,10 +55,10 @@ viewer.load({ data: bytes, format: 'pdb', label: '1crn.pdb' })
 
 | 包 | 作用 | 状态 |
 |---|---|---|
-| [`@gcszhn/mol4agent-core`](packages/core) | 与 harness 无关的 Mol* 渲染引擎、命令协议、选择器、字节摘要、数据库来源解析、多结构场景、叠合、PNG 截图 | 已实现；用真实 1CRN/1ATP/aspirin 及 7CZD/4ZQK 多结构叠合验证 |
-| [`@gcszhn/mol4agent-deepseekharness`](packages/deepseek-harness) | DSH 适配：右侧文档预览、session projection、`mol_*` 工具、截图回传 | 已实现并安装到 Desktop profile |
-| [`@gcszhn/mol4agent-chatgpt`](packages/chatgpt) | ChatGPT/Codex 适配：MCP App viewer、`mol_*` 工具、长轮询场景更新、截图回传 | 已实现；本地 marketplace 安装，协议测试与真实 MCP Apps 冒烟测试通过 |
-| [`@gcszhn/mol4agent-opencode`](packages/opencode) | OpenCode 2.2+ 适配：侧栏 Mol* viewer、`mol_*` 工具、RPC 场景更新、截图回传 | 已实现；在 OpenCode 桌面端（2.3.0）完成 server + GUI 端到端验证 |
+| [`@gcszhn/mol4agent-core`](packages/core) | 与 harness 无关的 Mol* 渲染引擎、命令协议、选择器、字节摘要、数据库来源解析、多结构场景、叠合、原生 `.molx` 会话、PNG 截图 | 已实现；用真实 1CRN/1ATP/aspirin 及 7CZD/4ZQK 多结构叠合验证 |
+| [`@gcszhn/mol4agent-deepseekharness`](packages/deepseek-harness) | DSH 适配：右侧文档预览、session projection、`mol_*` 工具、截图回传、原生 `.molx` 打开/导出 | 已实现并安装到 Desktop profile |
+| [`@gcszhn/mol4agent-chatgpt`](packages/chatgpt) | ChatGPT/Codex 适配：MCP App viewer、`mol_*` 工具、长轮询场景更新、截图回传、原生 `.molx` 会话 | 已实现；本地 marketplace 安装，协议测试与真实 MCP Apps 冒烟测试通过 |
+| [`@gcszhn/mol4agent-opencode`](packages/opencode) | OpenCode 2.2+ 适配：侧栏 Mol* viewer、`mol_*` 工具、RPC 场景更新、截图回传、原生 `.molx` 会话 | 已实现；在 OpenCode 桌面端（2.3.0）完成 server + GUI 端到端验证 |
 
 ## 快速开始（DSH Desktop）
 
@@ -76,10 +77,10 @@ dsh plugin --profile desktop add link:"$PWD/packages/deepseek-harness"
 `dsh.profile.bundles`（DSH Plugin manager 安装/启用时会自动处理）；安装或更新
 Host bundle 后重启 DSH。
 
-npm 形式（0.4.1，已发布）：
+npm 形式（0.5.0，已发布）：
 
 ```sh
-dsh plugin --profile desktop add @gcszhn/mol4agent-deepseekharness@0.4.1
+dsh plugin --profile desktop add @gcszhn/mol4agent-deepseekharness@0.5.0
 ```
 
 卸载：`dsh plugin --profile desktop remove @gcszhn/mol4agent-deepseekharness`，

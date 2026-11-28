@@ -17,7 +17,7 @@ import { SceneStore } from './scene.ts'
 import { SessionExportHub, SessionImportHub } from './session.ts'
 import { registerMolTools } from './tools.ts'
 
-export const VERSION = '0.4.1'
+export const VERSION = '0.5.0'
 
 const INSTRUCTIONS = `mol4agent provides an interactive 3D molecular viewer.
 

@@ -32,7 +32,7 @@ const MAX_SESSION_BYTES = 64 * 1024 * 1024
 const SESSION_URI_PREFIX = 'mol4agent://session/'
 
 const app = new App(
-  { name: 'mol4agent', version: '0.4.1' },
+  { name: 'mol4agent', version: '0.5.0' },
   { availableDisplayModes: ['inline', 'fullscreen'] },
   { autoResize: true },
 )

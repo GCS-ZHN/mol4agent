@@ -40,7 +40,8 @@ R1–R5 是验收基线；任何一个 harness 适配器都必须满足，而不
 3. **agent 主动打开**：agent 指定结构后，预览自动显示/打开，不需要人再点一次。
 4. **harness 一致性**：所有适配器共享同一套 `MolFormat`、选择器、命令、选择集着色和 capture 语义。DSH 与 ChatGPT/Codex 适配器只在传输、鉴权、预览接口上不同；适配器特有行为必须写进该适配器的 README/AGENTS，不得泄漏进 core。
 5. **可预期的 UX**：使用 Mol* 官方 UI/controls；跟随宿主 light/dark；官方控制面板组默认关闭；切换文档 tab 保留 viewer 状态；截图通过工具结果返回 PNG，或明确给出保存路径。
-6. **可靠边界**：core 只接收 bytes + 显式 format；路径、后缀识别、鉴权、IO、session、UI 属于适配器。错误要结构化、模型可行动；不要把整份结构文件当纯文本输出。
+6. **可靠边界**：core 只接收 bytes + 显式 format；路径、后缀识别、鉴权、IO、harness session、UI 属于适配器。错误要结构化、模型可行动；不要把整份结构文件当纯文本输出。
+7. **可移植会话**：每个适配器都支持导出 Mol* 原生 `.molx`，并通过正常的打开结构路径（`mol_open` 以及可用时的文件预览）在独立 tab 中恢复。core 通过 Mol* 自己的会话格式序列化/恢复字节；文件选择、读取与下载由适配器负责。
 
 新增 selector/command/tool 是跨包变更：core 语义、所有适配器、prompt 和对应 README 必须在同一次变更里同步。
 
@@ -49,7 +50,7 @@ R1–R5 是验收基线；任何一个 harness 适配器都必须满足，而不
 以下是所有带文档预览面的适配器都必须满足的验收要求；适配器特有 API 和限制留在各自 README。
 
 - **侧边栏可视化**：通过 harness 文件预览打开的受支持分子文件，在宿主右侧边栏用官方 Mol* UI 渲染，不另开窗口，也不做自定义 app shell；agent 主动打开时该页面自动显示。
-- **tab 页面级状态**：一个预览 tab 就是一个独立 viewer 实例和一个独立 scene。其 tab 页面 id（DSH 中为规范化的 `/` 分隔绝对路径）拥有自己的命令、pending capture、相机、表示、measurement 和控制面板状态。切换 tab 只 reattach/保留 viewer，不得重新读文件、重新挂载 viewer、把命令复制到别的 tab，或把截图投递给别的 tab。只有宿主主题等全局服务共享；适配器可以限制保留的 viewer 数（DSH：LRU 2），淘汰时不得影响活动 tab。
+- **tab 页面级状态**：一个预览 tab 就是一个独立 viewer 实例和一个独立 scene。其 tab 页面 id（DSH 中为规范化的 `/` 分隔绝对路径）拥有自己的命令、pending capture、相机、表示、measurement 和控制面板状态。切换 tab 只 reattach/保留 viewer，不得重新读文件、重新挂载 viewer、把命令复制到别的 tab，或把截图投递给别的 tab。只有宿主主题等全局服务共享；适配器可以限制保留的 viewer 数（DSH：LRU 2），淘汰时不得影响活动 tab。恢复 `.molx` 会话属于该 tab 的显式场景替换：恢复出的结构、镜头、样式、测量与标签都属于该 tab，之后切换 tab 必须保留。
 - **人工打开与预览模式**：受支持的分子文件默认结构预览；宿主原有 **Open with** 可把该 tab 切到纯文本/代码（BCIF 等纯二进制格式没有文本回退），切回结构预览时不能丢失该 tab 的 viewer 状态。人打开的文件不能被不同路径的 agent tab 悄悄替换。
 - **agent 打开**：`mol_open` 按结构路径创建或更新 tab 页面，设为活动 agent tab，并返回 tab 页面 id；页面无需人点击即打开。样式/选择/聚焦/测量/截图工具接受该 id，缺省使用活动 agent tab；操作一个 tab 不得改变另一个 tab，截图会激活目标 tab。
 - **人机共存**：人工打开和 agent 打开共用同一个预览 body 和 scene 模型。重新打开同一路径更新该 tab（新的 scene key）；打开不同路径创建独立 tab。agent 操作始终是 `mol_*` 工具调用，不是页面级代码注入。
@@ -97,6 +98,7 @@ flowchart TB
 
 - 输入 `StructureData` 与显式 `MolFormat`；不包含 path、suffix、IO 或 harness 依赖。
 - 提供稳定的命令、选择器、style、summary、capture 语义；命令 JSON 可序列化、可回放。
+- 以字节形式序列化/恢复 Mol* 原生 `.molx` 会话；文件与下载/上传 UX 留在适配器。
 - 使用 Mol* 官方 UI 和官方 controls；不引入自定义工具栏或另一套渲染栈。
 - 具体类型、命令表、选择器表见 [core README](../packages/core/README_zh.md)。
 
@@ -185,16 +187,16 @@ App；两者共享长轮询场景与 claim/deliver 截图会合。每个 `mcp-ex
 
 ## 7. 实现状态
 
-- **core**：协议、Mol* 官方 UI viewer、选择器、摘要、per-selection 样式、多结构场景
+- **core**：协议、Mol* 官方 UI viewer、选择器、摘要、per-selection 样式、原生 `.molx` 会话导出/导入、多结构场景
   （`addStructure` / `removeStructure` / `listStructures`）、基于 Mol* 的叠合
   （`align`，支持 TM-align 或序列）、只读 `tmScore` 比较和 PNG capture 已实现。
 - **DSH adapter**：文档预览、agent 工具、session projection、截图回传、面板/主题/tab 生命周期
-  已实现；另有 DSH 的多结构场景与 `mol_align`/`mol_tmscore`。
+  已实现；另有 DSH 的多结构场景、原生 `.molx` 导出/打开与 `mol_align`/`mol_tmscore`。
 - **ChatGPT/Codex 适配**：MCP App viewer、`mol_*` 工具、长轮询场景更新、
-  截图会合、本地 marketplace 安装，以及文件树的 MCP extension file viewer
+  截图会合、原生 `.molx` 导出/打开、本地 marketplace 安装，以及文件树的 MCP extension file viewer
   均已实现；按扩展名授权与单活场景限制记录在包 README。
 - **OpenCode 适配**：侧栏 Mol* viewer、`mol_*` 工具、RPC 场景更新、截图会合、
-  选文件打开均已实现。需要 `@opencode/plugin` 2.2.0+（`./gui` 窗口 API，2.3.0
+  原生 `.molx` 导出/打开、选文件打开均已实现。需要 `@opencode/plugin` 2.2.0+（`./gui` 窗口 API，2.3.0
   验证）。远程（SSH）会话需在桌面端与 server 两端都安装插件：GUI 的每次 RPC 都
   路由到会话所属 server，路径也在该 server 的命名空间解析。`opencode serve` 提供的
   网页端只有工具：它没有 plugin-GUI bridge，不会挂载 viewer，`mol_capture` 无法完成。
