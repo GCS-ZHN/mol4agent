@@ -18,9 +18,9 @@
  */
 import { createComponent, createEffect, createRoot, onCleanup, type JSX } from 'solid-js'
 import type { MountedSession } from '@opencode/plugin/gui'
-import type { MolViewer } from '@gcszhn/mol4agent-core'
+import type { MolViewer, SessionImportResult } from '@gcszhn/mol4agent-core'
 import type { CommandResult } from '@gcszhn/mol4agent-core/protocol'
-import { StructureViewer, type FetchedScene, type SceneInfo } from './viewer.tsx'
+import { StructureViewer, type FetchedScene, type FetchedSession, type SceneInfo } from './viewer.tsx'
 import { oldestEvictions } from './routing.ts'
 
 interface Slot {
@@ -37,6 +37,9 @@ export interface StructurePoolOptions {
   readonly scene: (sessionID: string, path: string) => SceneInfo | undefined
   readonly fetchScene: (sceneId: string, sessionID: string) => Promise<FetchedScene>
   readonly fetchStructure: (sceneId: string, structureId: string, sessionID: string) => Promise<FetchedScene>
+  readonly fetchSession: (sceneId: string, sessionID: string) => Promise<FetchedSession>
+  readonly onSessionImport: (sessionID: string, sceneId: string, sessionId: string, result: SessionImportResult) => void
+  readonly onSessionImportFail: (sessionID: string, sceneId: string, sessionId: string, message: string) => void
   readonly theme: () => 'light' | 'dark'
   readonly onViewer: (sceneId: string, viewer: MolViewer | undefined, whenIdle?: () => Promise<void>) => void
   readonly onAlignResult: (
@@ -97,6 +100,11 @@ export class StructurePool {
           fetchScene: (sceneId: string) => this.options.fetchScene(sceneId, sessionID),
           fetchStructure: (sceneId: string, structureId: string) =>
             this.options.fetchStructure(sceneId, structureId, sessionID),
+          fetchSession: (sceneId: string) => this.options.fetchSession(sceneId, sessionID),
+          onSessionImport: (sceneId: string, sessionId: string, result) =>
+            this.options.onSessionImport(sessionID, sceneId, sessionId, result),
+          onSessionImportFail: (sceneId: string, sessionId: string, message: string) =>
+            this.options.onSessionImportFail(sessionID, sceneId, sessionId, message),
           theme: this.options.theme,
           onViewer: this.options.onViewer,
           onAlignResult: (sceneId: string, commandIndex: number, result: CommandResult) =>

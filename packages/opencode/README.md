@@ -23,6 +23,10 @@ side panel that the agent operates with `mol_*` tools.
 - **Database fetch**: `mol_fetch` downloads a structure from RCSB PDB
   (PDB/mmCIF/BinaryCIF), AlphaFold DB, PubChem, or ChEMBL and saves it on the
   session's server, ready for `mol_open`.
+- **Native Mol* sessions**: `mol_export_session` saves the active tab as a portable
+  `.molx` file (structure data, styles, camera, measurements, labels, selections);
+  `mol_open` on that path restores it in its own tab. Ctrl+P / the pick-file
+  command also open a `.molx` as a session tab.
 - **Screenshots**: `mol_capture` renders the viewport to a PNG saved under
   `.mol4agent/captures/`.
 - **Tabs keep state**: each structure has its own viewer tab; switching tabs
@@ -128,7 +132,7 @@ session is tool-only.
 | `mol_inspect` | Read the live viewer: totals, per-component counts, residue rows, or per-atom rows with coordinates; representations with base/visible colours; selection/focus groups and overlays. `target` accepts any selector (optionally with `structureId`) or `{"kind":"selection"}` / `{"kind":"focus"}`; `detail` is `summary` (default), `residues`, or `atoms`; `limit` caps residue rows (default 200) without truncating totals or counts. Blocks until the panel answers. |
 | `mol_interface` | Find interface residues between two chain groups (PDB-like ATOM files). |
 | `mol_fetch` | Download a database entry (`entry_id`, `target_path`, `source_db?`) and save it on the session's server. |
-| `mol_open` | Open a structure in the side panel and make it the active scene. The primary structure id is `structure`. |
+| `mol_open` | Open a structure or a native `.molx` session in the side panel and make it the active scene. A `.molx` always gets its own tab and is restored with Mol*'s native importer; structure tabs use primary id `structure`. |
 | `mol_add_structure` | Add another structure to the active tab with a stable `id` (default `structure-N`), optional style and focus. |
 | `mol_list_structures` | List the structures loaded in the active tab (ids, formats, atom/residue counts). |
 | `mol_remove_structure` | Remove one structure by id without closing the tab. |
@@ -139,6 +143,7 @@ session is tool-only.
 | `mol_focus` | Focus a selection or the whole structure. |
 | `mol_measure` | Add a distance (2), angle (3), or dihedral (4) measurement. |
 | `mol_capture` | Render the viewport to PNG and save under `.mol4agent/captures/`. |
+| `mol_export_session` | Serialize the active tab with Mol*'s native `.molx` serializer and save the file. Defaults to `.mol4agent/sessions/session-<timestamp>.molx`. Reopen it with `mol_open`. |
 
 Selectors are the same JSON shapes as the other adapters:
 
@@ -326,6 +331,11 @@ pnpm --filter @gcszhn/mol4agent-opencode build
 - Scene tools target the **tool call's** session last `mol_open` unless you pass
   `tab` (the path `mol_open` returned). Scenes are bucket-per-session; the panel
   follows the routed session (and refreshes when you switch tabs).
+- `mol_export_session` needs the source viewer tab to mount, like `mol_capture`;
+  it times out after 45 s. `mol_open` on a `.molx` also needs the target tab to
+  mount because the GUI performs the restore. `.molx` files are capped at 64 MiB.
+  The official Mol* viewport panel also offers **Save Session** / **Open** for
+  human download/upload.
 - `mol_capture` needs the target viewer tab to mount: it reveals the tab first
   and fails after 15 s if the viewer cannot be created (for example, the side
   panel stays closed on a narrow screen). `mol_inspect` uses the same tab

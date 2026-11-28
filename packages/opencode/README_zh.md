@@ -18,6 +18,9 @@
   `mol_tmscore` 在不移动任何结构的情况下比较两个选择。
 - **数据库抓取**：`mol_fetch` 从 RCSB PDB（PDB/mmCIF/BinaryCIF）、AlphaFold DB、
   PubChem 或 ChEMBL 下载结构并保存在会话所属 server 上，随后可直接 `mol_open`。
+- **Mol* 原生会话**：`mol_export_session` 把活跃标签保存为可移植的 `.molx`
+  （结构数据、样式、镜头、测量、标签、选择）；`mol_open` 该路径会在独立标签中
+  恢复它。Ctrl+P / 选文件命令也会把 `.molx` 作为会话标签打开。
 - **截图**：`mol_capture` 把视口渲染成 PNG 保存到 `.mol4agent/captures/`。
 - **标签保持状态**：每个结构一个 viewer 标签；切换标签会保留相机、样式和选择。
   viewer 也会在切换会话标签页后保留，切回同一会话时恢复之前的状态；关闭结构标签
@@ -104,7 +107,7 @@ Mol* 面板依赖**桌面端的本地 GUI 插件宿主**。`opencode serve` 提�
 | `mol_inspect` | 读取实时 viewer：总数、按 component 计数、残基行或带坐标的原子行；表示的 base/visible 颜色；selection/focus 分组与 overlay。`target` 接受任意 selector（可带 `structureId`）或 `{"kind":"selection"}` / `{"kind":"focus"}`；`detail` 为 `summary`（默认）/`residues`/`atoms`；`limit` 限制残基行数（默认 200），但不会截断总数与计数 |
 | `mol_interface` | 寻找两组链之间的界面残基（PDB 类 ATOM 文件） |
 | `mol_fetch` | 下载数据库条目（`entry_id`、`target_path`、`source_db?`）并保存到会话所属 server |
-| `mol_open` | 在侧边栏打开结构并设为活动场景；主结构 id 为 `structure` |
+| `mol_open` | 在侧边栏打开结构或 Mol* 原生 `.molx` 会话并设为活动场景。`.molx` 总会得到独立标签并用 Mol* 原生导入器恢复；结构标签的主结构 id 为 `structure`。 |
 | `mol_add_structure` | 在活动标签追加结构，指定稳定 `id`（默认 `structure-N`）、可选样式与聚焦 |
 | `mol_list_structures` | 列出活动标签里的结构（id、格式、原子/残基数） |
 | `mol_remove_structure` | 按 id 移除结构，不关闭标签 |
@@ -115,6 +118,7 @@ Mol* 面板依赖**桌面端的本地 GUI 插件宿主**。`opencode serve` 提�
 | `mol_focus` | 聚焦某个选区或整个结构 |
 | `mol_measure` | 添加距离(2)/角度(3)/二面角(4)测量 |
 | `mol_capture` | 把视口渲染成 PNG 保存到 `.mol4agent/captures/` |
+| `mol_export_session` | 用 Mol* 原生 `.molx` 序列化活跃标签并保存。默认 `.mol4agent/sessions/session-<timestamp>.molx`；用 `mol_open` 重新打开。 |
 
 selector 与其他适配器使用相同的 JSON 形状，见 [README.md](README.md)。
 
@@ -271,6 +275,9 @@ pnpm --filter @gcszhn/mol4agent-opencode build
 - Scene 工具默认作用于**工具调用所在 session** 上次 `mol_open` 的结构；传 `tab`
   （`mol_open` 返回的路径）可指定某个已打开结构。场景按 session 分桶；面板跟随
   当前路由的 session（切换标签页时会自动刷新）。
+- `mol_export_session` 需要源 viewer 标签挂载，与 `mol_capture` 相同；45 秒超时。
+  用 `mol_open` 打开 `.molx` 也需要目标标签挂载，因为恢复由 GUI 执行。`.molx` 文件
+  上限 64 MiB。Mol* 官方视口面板也提供 **Save Session** / **Open** 供人工下载/上传。
 - `mol_capture` 需要目标 viewer 标签挂载：它会先激活该标签，若 15 秒内仍无法创建
   viewer（例如窄屏时侧栏未打开）则失败。`mol_inspect` 同样会激活标签并等待命令
   队列排空；若 20 秒内没有 viewer 回答则超时。

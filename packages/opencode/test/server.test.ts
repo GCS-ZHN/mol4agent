@@ -467,3 +467,99 @@ test('mol_remove_structure retires a structure and rejects unknown ids', async (
     /no active structure with id "pd1"/u,
   )
 })
+
+test('mol_open rejects a missing or non-molx session path', async () => {
+  const cwd = await workspace()
+  const harness = await startHarness(cwd)
+  const open = harness.tools.get('mol_open')
+  assert.ok(open !== undefined)
+  const context = { sessionID: 'session-open', signal: new AbortController().signal }
+  await open.execute({ path: 'example/1crn.pdb' }, context)
+  await assert.rejects(
+    open.execute({ path: 'example/missing.molx' }, context),
+    /cannot read/u,
+  )
+})
+
+test('mol_open on a .molx opens an independent tab and records restored structures', async () => {
+  const cwd = await workspace()
+  const harness = await startHarness(cwd)
+  const open = harness.tools.get('mol_open')
+  const list = harness.tools.get('mol_list_structures')
+  assert.ok(open !== undefined && list !== undefined)
+  const context = { sessionID: 'session-open-flow', signal: new AbortController().signal }
+  await open.execute({ path: 'example/1crn.pdb' }, context)
+  await writeFile(join(cwd, 'example', 'scene.molx'), Buffer.from([0x50, 0x4b, 0x03, 0x04]))
+
+  const promise = open.execute({ path: 'example/scene.molx' }, context)
+  let scene: { sceneId?: string; session?: { id?: string }; path?: string } = {}
+  for (let attempt = 0; attempt < 10 && scene.session?.id === undefined; attempt += 1) {
+    const listed = (await harness.handlers.listScenes!({ sessionID: 'session-open-flow' })) as {
+      scenes: Array<{ sceneId: string; path: string; session?: { id: string } }>
+    }
+    scene = listed.scenes.find(candidate => candidate.path.endsWith('scene.molx')) ?? {}
+    if (scene.session?.id === undefined) await new Promise(resolve => setTimeout(resolve, 5))
+  }
+  assert.ok(scene.sceneId !== undefined && scene.session?.id !== undefined)
+  const delivered = (await harness.handlers.deliverSessionImport!({
+    sessionID: 'session-open-flow',
+    sceneId: scene.sceneId,
+    sessionId: scene.session.id,
+    version: '5.13.1',
+    size: 4,
+    structures: [{ id: 'reference', label: '1crn.pdb', format: 'pdb' }],
+  })) as { ok: boolean }
+  assert.equal(delivered.ok, true)
+  const result = await promise
+  assert.match(result.content, /Opened Mol\* session/u)
+  const listed = await list.execute({}, context)
+  assert.match(listed.content, /reference: 1crn\.pdb \(pdb\)/u)
+})
+
+test('a failed .molx open restores the previous tab scene', async () => {
+  const cwd = await workspace()
+  const harness = await startHarness(cwd)
+  const open = harness.tools.get('mol_open')
+  const list = harness.tools.get('mol_list_structures')
+  assert.ok(open !== undefined && list !== undefined)
+  const context = { sessionID: 'session-open-fail', signal: new AbortController().signal }
+  await open.execute({ path: 'example/1crn.pdb' }, context)
+  await writeFile(join(cwd, 'example', 'bad.molx'), Buffer.from([0x50, 0x4b, 0x03, 0x04]))
+
+  const promise = open.execute({ path: 'example/bad.molx' }, context)
+  let scene: { sceneId?: string; session?: { id?: string }; path?: string } = {}
+  for (let attempt = 0; attempt < 10 && scene.session?.id === undefined; attempt += 1) {
+    const listed = (await harness.handlers.listScenes!({ sessionID: 'session-open-fail' })) as {
+      scenes: Array<{ sceneId: string; path: string; session?: { id: string } }>
+    }
+    scene = listed.scenes.find(candidate => candidate.path.endsWith('bad.molx')) ?? {}
+    if (scene.session?.id === undefined) await new Promise(resolve => setTimeout(resolve, 5))
+  }
+  assert.ok(scene.sceneId !== undefined && scene.session?.id !== undefined)
+  await harness.handlers.failSessionImport!({
+    sessionID: 'session-open-fail',
+    sceneId: scene.sceneId,
+    sessionId: scene.session.id,
+    message: 'corrupt session',
+  })
+  await assert.rejects(promise, /corrupt session/u)
+  const listed = await list.execute({}, context)
+  assert.match(listed.content, /structure: 1crn\.pdb/u)
+})
+
+test('openPath opens a .molx as a session tab', async () => {
+  const cwd = await workspace()
+  const harness = await startHarness(cwd)
+  await writeFile(join(cwd, 'example', 'scene.molx'), Buffer.from([0x50, 0x4b, 0x03, 0x04]))
+  const result = (await harness.handlers.openPath!({
+    path: 'example/scene.molx',
+    sessionID: 'session-openpath',
+  })) as { ok: boolean; path?: string; tab?: string }
+  assert.equal(result.ok, true)
+  assert.equal(result.tab, join(cwd, 'example', 'scene.molx'))
+  const listed = (await harness.handlers.listScenes!({ sessionID: 'session-openpath' })) as {
+    scenes: Array<{ path: string; session?: { id: string } }>
+  }
+  assert.equal(listed.scenes[0]?.path, join(cwd, 'example', 'scene.molx'))
+  assert.ok(listed.scenes[0]?.session?.id)
+})

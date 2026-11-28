@@ -142,3 +142,58 @@ test('nextStructureId skips every id already used', () => {
   assert.equal(nextStructureId([]), 'structure-2')
   assert.equal(nextStructureId([{ id: 'structure' }, { id: 'structure-2' }]), 'structure-3')
 })
+
+test('a session import keeps the tab and records restored structures', () => {
+  const store = new SceneStore()
+  const scene = open(store, 'ses', '/a.pdb')
+  const sessionId = 'session-1'
+  const imported = store.importSession('ses', null, {
+    sessionId,
+    label: 'scene.molx',
+    format: 'pdb',
+    bytes: new Uint8Array([0x50, 0x4b, 0x03, 0x04]),
+  })
+  assert.ok(imported !== null)
+  assert.equal(imported.sceneId, scene.sceneId)
+  assert.deepEqual(imported.structures, [])
+  assert.deepEqual(imported.commands, [])
+  assert.equal(imported.session?.id, sessionId)
+  assert.equal(imported.session?.size, 4)
+  assert.ok((imported.revision ?? 0) > scene.revision)
+
+  const fetched = store.fetchSession(scene.sceneId)
+  assert.equal(fetched?.sessionId, sessionId)
+  assert.equal(fetched?.data, Buffer.from([0x50, 0x4b, 0x03, 0x04]).toString('base64'))
+
+  const restored = store.setImportedStructures('ses', scene.sceneId, sessionId, [
+    { id: 'reference', path: '/scene.molx', label: '1crn.pdb', format: 'pdb', binary: false },
+    { id: 'target', path: '/scene.molx', label: '1atp.pdb', format: 'pdb', binary: false },
+  ], '5.13.1')
+  assert.deepEqual(restored?.structures.map(structure => structure.id), ['reference', 'target'])
+  assert.equal(restored?.session?.version, '5.13.1')
+  // A stale report for an older session id is ignored.
+  assert.equal(store.setImportedStructures('ses', scene.sceneId, 'older', []), null)
+})
+
+test('openSession creates an independent session tab', () => {
+  const store = new SceneStore()
+  open(store, 'ses', '/a.pdb')
+  const scene = store.openSession('ses', {
+    path: '/scene.molx',
+    label: 'scene.molx',
+    sessionId: 'session-1',
+    bytes: new Uint8Array([0x50, 0x4b, 0x03, 0x04]),
+  })
+  assert.equal(scene.path, '/scene.molx')
+  assert.equal(store.active('ses'), '/scene.molx')
+  assert.deepEqual(scene.structures, [])
+  assert.equal(scene.session?.id, 'session-1')
+  assert.equal(store.list('ses').scenes.length, 2)
+
+  const restored = store.setImportedStructures('ses', scene.sceneId, 'session-1', [
+    { id: 'reference', path: '/scene.molx', label: '1crn.pdb', format: 'pdb', binary: false },
+  ], '5.13.1')
+  assert.deepEqual(restored?.structures.map(structure => structure.id), ['reference'])
+  store.closeTab('ses', '/scene.molx')
+  assert.equal(store.active('ses'), null)
+})

@@ -9,8 +9,9 @@
  *
  * @module @gcszhn/mol4agent-opencode
  */
-import { mkdir, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { randomUUID } from 'node:crypto'
+import { mkdir, open, readFile, rename, stat, writeFile } from 'node:fs/promises'
+import { dirname, isAbsolute, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { Plugin } from '@opencode/plugin'
 import {
@@ -38,6 +39,17 @@ import { InspectHub, TmScoreHub, inspectAnswerOf, tmScoreAnswerOf } from './insp
 import { resolveMoleculeFile, type ResolvedMoleculeFile } from './paths.ts'
 import { Mol4Agent } from './rpc.ts'
 import { SceneStore, activeStructures, nextStructureId, type SceneRecord, type SceneSnapshot } from './scene.ts'
+import {
+  decodeSessionExport,
+  isSessionPath,
+  MAX_SESSION_BYTES,
+  resolveSessionExportPath,
+  resolveSessionImportPath,
+  inspectSessionFile,
+  SessionExportHub,
+  SessionImportHub,
+  SessionPathError,
+} from './session.ts'
 import { normalizeInspectTarget, normalizeSelector } from './selector.ts'
 import {
   INSPECT_TARGET_SCHEMA,
@@ -66,6 +78,7 @@ const CAPTURE_TIMEOUT_MS = readPositiveInt('MOL4AGENT_CAPTURE_TIMEOUT_MS', 45_00
 const INSPECT_TIMEOUT_MS = readPositiveInt('MOL4AGENT_INSPECT_TIMEOUT_MS', 20_000)
 const ALIGN_TIMEOUT_MS = readPositiveInt('MOL4AGENT_ALIGN_TIMEOUT_MS', 45_000)
 const TM_SCORE_TIMEOUT_MS = readPositiveInt('MOL4AGENT_TMSCORE_TIMEOUT_MS', 30_000)
+const SESSION_TIMEOUT_MS = readPositiveInt('MOL4AGENT_SESSION_TIMEOUT_MS', 45_000)
 
 /**
  * Process-wide scene log and capture hub.
@@ -87,6 +100,8 @@ const captures = (g[`${globalKey}captures`] ??= new CaptureHub()) as CaptureHub
 const inspections = (g[`${globalKey}inspections`] ??= new InspectHub()) as InspectHub
 const tmScores = (g[`${globalKey}tmScores`] ??= new TmScoreHub()) as TmScoreHub
 const aligns = (g[`${globalKey}aligns`] ??= new AlignHub()) as AlignHub
+const sessionExports = (g[`${globalKey}sessionExports`] ??= new SessionExportHub()) as SessionExportHub
+const sessionImports = (g[`${globalKey}sessionImports`] ??= new SessionImportHub()) as SessionImportHub
 
 export default Plugin.define({
   id: 'mol4agent-opencode',
@@ -121,6 +136,10 @@ export default Plugin.define({
     const validateTarget = (scene: SceneSnapshot, selector: StructureSelector): void => {
       const record = recordOf(scene)
       if (record === undefined) return
+      // An imported session's structures only exist in the browser after Mol*
+      // restores the .molx; server-side summaries are unavailable, so let core
+      // decide whether the selector matches.
+      if (record.session !== undefined) return
       const active = activeStructures(scene)
       const activeIds = new Set(active.map(structure => structure.id))
       if (selector.structureId !== undefined) {
@@ -176,6 +195,74 @@ export default Plugin.define({
         }
         return data
       },
+      async fetchSession(input) {
+        const { sceneId, sessionID } = input as { sceneId: string; sessionID?: string }
+        const data = store.fetchSession(sceneId, sessionID)
+        if (data === undefined) throw new Error(`session scene ${sceneId} is no longer available`)
+        return data
+      },
+      async deliverSessionExport(input) {
+        const { exportId, data } = input as { exportId: string; data: string }
+        const bytes = decodeSessionExport(data)
+        if (bytes === undefined) return { ok: false }
+        return { ok: sessionExports.deliver(exportId, bytes) }
+      },
+      async failSessionExport(input) {
+        const { exportId, message } = input as { exportId: string; message: string }
+        sessionExports.fail(exportId, message)
+        return {}
+      },
+      async pendingSessionExports(input) {
+        const { sessionID } = input as { sessionID?: string }
+        return {
+          exports: sessionExports.pendingForSession(sessionID ?? '').map(request => ({
+            exportId: request.exportId,
+            sceneId: request.scene.sceneId,
+            path: request.scene.path,
+            label: request.scene.label,
+          })),
+        }
+      },
+      async deliverSessionImport(input) {
+        const { sessionID, sceneId, sessionId, version, size, structures } = input as {
+          sessionID?: string
+          sceneId: string
+          sessionId: string
+          version?: string
+          size: number
+          structures: readonly { id: string; label: string; format: string; path?: string }[]
+        }
+        const record = store.recordBySceneId(sceneId)
+        if (record === undefined) return { ok: false }
+        if (sessionID !== undefined && sessionID !== '' && record.sessionID !== sessionID) return { ok: false }
+        const restored = structures.map(structure => ({
+          id: structure.id,
+          path: structure.path ?? record.path,
+          label: structure.label,
+          format: structure.format as SceneSnapshot['format'],
+          binary: false,
+        }))
+        const delivered = sessionImports.deliver({
+          sessionID: record.sessionID,
+          sceneId,
+          sessionId,
+          version: version ?? 'unknown',
+          size,
+          structures: restored,
+        })
+        store.setImportedStructures(record.sessionID, sceneId, sessionId, restored, version)
+        return { ok: delivered }
+      },
+      async failSessionImport(input) {
+        const { sessionID, sceneId, sessionId, message } = input as {
+          sessionID?: string
+          sceneId: string
+          sessionId: string
+          message: string
+        }
+        sessionImports.fail(sessionID ?? '', sceneId, sessionId, message)
+        return {}
+      },
       async openPath(input) {
         const { path, cwd, base, sessionID } = input as {
           path: string
@@ -190,6 +277,19 @@ export default Plugin.define({
           const root = sessionID === undefined || sessionID === ''
             ? (cwd ?? process.cwd())
             : await sessionDirectory(sessionID)
+          if (isSessionPath(path)) {
+            const sourcePath = isAbsolute(path) ? path : resolve(root, base ?? '', path)
+            await inspectSessionFile(sourcePath, MAX_SESSION_BYTES)
+            const bytes = new Uint8Array(await readFile(sourcePath))
+            const scene = store.openSession(sessionID ?? '', {
+              path: sourcePath,
+              label: baseNameOf(sourcePath),
+              sessionId: randomUUID(),
+              bytes,
+            })
+            emitScene(sessionID ?? '', scene.path)
+            return { ok: true, path: sourcePath, tab: scene.path }
+          }
           const file = await resolveMoleculeFile(root, path, MAX_FILE_BYTES, new AbortController().signal, base)
           const scene = store.open(sessionID ?? '', {
             path: file.absolutePath,
@@ -312,6 +412,16 @@ export default Plugin.define({
     }): void => {
       void registration.events.emit('capture', capture)
     }
+    const emitSessionExport = (request: {
+      sessionID: string
+      exportId: string
+      sceneId: string
+      path: string
+      label: string
+    }): void => {
+      void registration.events.emit('sessionExport', request)
+    }
+
     const emitInspect = (inspect: {
       sessionID: string
       inspectId: string
@@ -559,10 +669,11 @@ export default Plugin.define({
       editor.add({
         name: 'mol_open',
         description:
-          'Open a molecular structure in the mol4agent 3D viewer (in the side panel) and make it the '
-          + 'active scene. Optionally set the representation/color and highlight a selection. Returns the '
-          + 'tab id (absolute path) for the scene tools. The viewer updates when later '
-          + 'mol_style/mol_select/mol_focus/mol_measure calls run.',
+          'Open a molecular structure or a native Mol* .molx session in the mol4agent 3D viewer (in the '
+          + 'side panel) and make it the active scene. A .molx always gets its own tab and restores the '
+          + 'bundled structures, styles, camera, measurements, labels, and selections. Optionally set the '
+          + 'representation/color and highlight a selection. Returns the tab id (absolute path) for the '
+          + 'scene tools. The viewer updates when later mol_style/mol_select/mol_focus/mol_measure calls run.',
         input: {
           type: 'object',
           properties: {
@@ -585,6 +696,60 @@ export default Plugin.define({
           }
           const cwd = await sessionDirectory(context.sessionID)
           if (args.colorParams !== undefined) assertColorParams(args.colorParams)
+          if (isSessionPath(args.path)) {
+            const sourcePath = resolveSessionImportPath(cwd, args.path)
+            let info
+            try {
+              info = await inspectSessionFile(sourcePath, MAX_SESSION_BYTES)
+            } catch (reason) {
+              throw new Error(reason instanceof Error ? reason.message : String(reason))
+            }
+            const bytes = new Uint8Array(await readFile(sourcePath))
+            const previousScene = store.snapshot(context.sessionID, sourcePath)
+            const previousRecord = previousScene === null ? undefined : store.recordBySceneId(previousScene.sceneId)
+            const previousActive = store.active(context.sessionID)
+            const sceneId = randomUUID()
+            const sessionId = randomUUID()
+            const waiting = sessionImports.wait(
+              context.sessionID,
+              sceneId,
+              sessionId,
+              SESSION_TIMEOUT_MS,
+              context.signal,
+            )
+            const scene = store.openSession(context.sessionID, {
+              sceneId,
+              path: sourcePath,
+              label: baseNameOf(sourcePath),
+              sessionId,
+              bytes,
+            })
+            emitScene(context.sessionID, scene.path)
+            let imported
+            try {
+              imported = await waiting
+            } catch (reason) {
+              if (previousRecord !== undefined) store.restoreRecord(context.sessionID, previousRecord)
+              else store.closeTab(context.sessionID, sourcePath)
+              store.activate(context.sessionID, previousActive)
+              emitScene(context.sessionID, sourcePath)
+              throw reason
+            }
+            store.setImportedStructures(
+              context.sessionID,
+              sceneId,
+              sessionId,
+              imported.structures,
+              imported.version,
+            )
+            const list = imported.structures.length === 0
+              ? 'the session contains no molecular structures'
+              : imported.structures.map(structure => `- ${structure.id}: ${structure.label} (${structure.format})`).join('\n')
+            return {
+              content: `Opened Mol* session ${baseNameOf(sourcePath)} (${info.size} bytes, Mol* ${imported.version}) in tab ${scene.path}.\n`
+                + `${imported.structures.length} structure${imported.structures.length === 1 ? '' : 's'} restored:\n${list}`,
+            }
+          }
           const style = styleOf({ type: args.type as never, color: args.color as never, colorParams: args.colorParams })
           const file = await resolveMoleculeFile(cwd, args.path, MAX_FILE_BYTES, context.signal)
           const commands: MolCommand[] = [{ op: 'represent', style }]
@@ -722,6 +887,60 @@ export default Plugin.define({
           if (structures.length === 0) lines.push('- none')
           lines.push('</structures>')
           return { content: lines.join('\n') }
+        },
+      })
+
+      editor.add({
+        name: 'mol_export_session',
+        description:
+          'Save the active viewer tab as a native Mol* .molx session file. The session includes the '
+          + 'loaded structure data (also local files), multiple structures, representations, colours, '
+          + 'visibility, camera, measurements, labels, and selections. Reopen it with mol_open '
+          + 'or the official Mol* Open/Session controls.',
+        input: {
+          type: 'object',
+          properties: {
+            tab: { type: 'string' },
+            path: {
+              type: 'string',
+              description: 'Destination .molx path on the session server. Defaults to '
+                + '.mol4agent/sessions/session-<timestamp>.molx. A directory or a suffix-less path gets .molx appended.',
+            },
+          },
+          additionalProperties: false,
+        },
+        execute: async (input, context) => {
+          const args = input as { tab?: string; path?: string }
+          const scene = requireScene(context.sessionID, 'export a session from', tabOf(args))
+          const cwd = await sessionDirectory(context.sessionID)
+          let targetPath: string
+          try {
+            targetPath = resolveSessionExportPath(cwd, args.path)
+          } catch (reason) {
+            if (reason instanceof SessionPathError) throw new Error(reason.message)
+            throw reason
+          }
+          const request = sessionExports.enqueue({ sessionID: context.sessionID, scene })
+          emitSessionExport({
+            sessionID: request.sessionID,
+            exportId: request.exportId,
+            sceneId: request.scene.sceneId,
+            path: request.scene.path,
+            label: request.scene.label,
+          })
+          const bytes = await sessionExports.wait(request.exportId, SESSION_TIMEOUT_MS, context.signal)
+          if (bytes.byteLength > MAX_SESSION_BYTES) {
+            throw new Error(`the session is too large (${bytes.byteLength} bytes; limit ${MAX_SESSION_BYTES})`)
+          }
+          try {
+            await mkdir(dirname(targetPath), { recursive: true })
+            const temporary = `${targetPath}.${request.exportId}.tmp`
+            await writeFile(temporary, bytes)
+            await rename(temporary, targetPath)
+          } catch (reason) {
+            throw new Error(`could not write ${targetPath}: ${reason instanceof Error ? reason.message : String(reason)}`)
+          }
+          return { content: `Saved the ${bytes.byteLength}-byte Mol* session to ${targetPath}.` }
         },
       })
 

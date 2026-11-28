@@ -34,7 +34,7 @@ import { Mol4Agent } from '../rpc.ts'
 import { MOLECULAR_HREF, basenameOf, hrefToPath, isPathLike, isRemoteLink } from './links.ts'
 import { captureDecision, mergeScenes, missingPaths, routeSceneEvent, selectScene } from './routing.ts'
 import { StructureGroup, StructurePool } from './structure-group.ts'
-import { type FetchedScene, type SceneInfo } from './viewer.tsx'
+import { type FetchedScene, type FetchedSession, type SceneInfo } from './viewer.tsx'
 
 const EXTENSIONS = ['pdb', 'ent', 'pdbqt', 'pqr', 'cif', 'mmcif', 'mcif', 'bcif', 'mol', 'sdf', 'sd', 'mol2', 'xyz', 'gro', 'gz']
 
@@ -53,6 +53,18 @@ interface CaptureRequest {
 }
 
 interface CaptureEvent extends CaptureRequest {
+  readonly sessionID: string
+}
+
+/** One native `.molx` export waiting for the viewer to serialize it. */
+interface SessionExportRequest {
+  readonly exportId: string
+  readonly sceneId: string
+  readonly path: string
+  readonly label: string
+}
+
+interface SessionExportEvent extends SessionExportRequest {
   readonly sessionID: string
 }
 
@@ -148,6 +160,8 @@ export default Plugin.define({
     const inspectionsInFlight = new Set<string>()
     /** TM-score queries already being delivered. */
     const tmScoresInFlight = new Set<string>()
+    /** Session exports already being serialized. */
+    const sessionExportsInFlight = new Set<string>()
 
     const trackViewer = (
       sceneId: string,
@@ -178,6 +192,38 @@ export default Plugin.define({
           { sceneId, structureId, sessionID },
           optionsOf(session),
         )) as unknown as FetchedScene
+      },
+      fetchSession: async (sceneId: string, sessionID: string) => {
+        const session = sessionOf(sessionID)
+        if (session === undefined) throw new Error(`session ${sessionID} is no longer open`)
+        return (await rpcOf(session).fetchSession(
+          { sceneId, sessionID },
+          optionsOf(session),
+        )) as unknown as FetchedSession
+      },
+      onSessionImportFail: (sessionID: string, sceneId: string, sessionId: string, message: string) => {
+        const session = sessionOf(sessionID)
+        if (session === undefined) return
+        void rpcOf(session).failSessionImport({ sessionID, sceneId, sessionId, message }, optionsOf(session))
+          .catch(reason => console.warn('[mol4agent] could not report the session import failure', reason))
+      },
+      onSessionImport: (sessionID: string, sceneId: string, sessionId: string, result) => {
+        const session = sessionOf(sessionID)
+        if (session === undefined) return
+        void rpcOf(session).deliverSessionImport({
+          sessionID,
+          sceneId,
+          sessionId,
+          version: result.version,
+          size: result.size,
+          structures: result.structures.map(structure => ({
+            id: structure.id,
+            label: structure.label ?? 'structure',
+            format: structure.format,
+          })),
+        }, optionsOf(session)).catch(reason => {
+          console.warn('[mol4agent] could not deliver restored session structures', reason)
+        })
       },
       theme: () => ctx.appearance.mode(),
       onViewer: trackViewer,
@@ -353,6 +399,42 @@ export default Plugin.define({
       }
     }
 
+    const deliverSessionExport = async (request: SessionExportEvent): Promise<void> => {
+      if (sessionExportsInFlight.has(request.exportId)) return
+      sessionExportsInFlight.add(request.exportId)
+      try {
+        if (disposed || request.sessionID !== currentSessionID()) return
+        const session = ctx.sessions.current()
+        if (session?.id !== request.sessionID) return
+        const rpc = rpcOf(session)
+        await refresh(session)
+        if (disposed || request.sessionID !== currentSessionID()) return
+        openTab(session, request.path, false)
+        const live = await waitForViewer(request.sceneId, 15_000)
+        if (live === undefined) {
+          await rpc.failSessionExport({
+            exportId: request.exportId,
+            message: 'the structure viewer tab is not available; open the molecular viewer panel and retry mol_export_session',
+          }, optionsOf(session))
+          return
+        }
+        const bytes = await live.viewer.exportSession()
+        await rpc.deliverSessionExport(
+          { exportId: request.exportId, data: bytesToBase64(bytes) },
+          optionsOf(session),
+        )
+      } catch (reason) {
+        const session = ctx.sessions.current()
+        if (session === undefined || request.sessionID !== session.id) return
+        await rpcOf(session).failSessionExport({
+          exportId: request.exportId,
+          message: reason instanceof Error ? reason.message : String(reason),
+        }, optionsOf(session)).catch(() => {})
+      } finally {
+        sessionExportsInFlight.delete(request.exportId)
+      }
+    }
+
     const requestOf = (inspect: InspectRequestEvent): InspectRequest => ({
       ...(inspect.target === undefined ? {} : { target: inspect.target }),
       ...(inspect.detail === undefined ? {} : { detail: inspect.detail }),
@@ -478,6 +560,15 @@ export default Plugin.define({
         // Capture claim is best-effort.
       }
       try {
+        const pending = (await rpcOf(session).pendingSessionExports({ sessionID }, optionsOf(session))) as unknown as {
+          exports: readonly SessionExportRequest[]
+        }
+        if (disposed || sessionID !== currentSessionID()) return
+        for (const request of pending.exports) void deliverSessionExport({ ...request, sessionID })
+      } catch {
+        // Session export claim is best-effort.
+      }
+      try {
         const pending = (await rpcOf(session).pendingInspections({ sessionID }, optionsOf(session))) as unknown as {
           inspections: readonly InspectRequestEvent[]
         }
@@ -524,6 +615,11 @@ export default Plugin.define({
     const handleCapture = (data: CaptureEvent | undefined): void => {
       if (data?.sessionID !== undefined && data.sessionID !== currentSessionID()) return
       if (data !== undefined) void deliver(data)
+    }
+
+    const handleSessionExport = (data: SessionExportEvent | undefined): void => {
+      if (data?.sessionID !== undefined && data.sessionID !== currentSessionID()) return
+      if (data !== undefined) void deliverSessionExport(data)
     }
 
     const handleInspect = (data: InspectEvent | undefined): void => {
@@ -576,6 +672,7 @@ export default Plugin.define({
           offs: [
             rpc.events.on('scene', (event) => handleScene((event as unknown as { data: SceneEvent }).data)),
             rpc.events.on('capture', (event) => handleCapture((event as unknown as { data: CaptureEvent }).data)),
+            rpc.events.on('sessionExport', (event) => handleSessionExport((event as unknown as { data: SessionExportEvent }).data)),
             rpc.events.on('inspect', (event) => handleInspect((event as unknown as { data: InspectEvent }).data)),
             rpc.events.on('tmScore', (event) => handleTmScore((event as unknown as { data: TmScoreEvent }).data)),
           ],
