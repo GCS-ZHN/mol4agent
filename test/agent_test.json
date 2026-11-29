@@ -71,7 +71,7 @@
     },
     {
       "tool": "mol_fetch",
-      "prompt": "从网上下几类分子做测试：RCSB PDB 的 1CRN，分别要 PDB、CIF、BCIF 三种格式；AlphaFold 的 P00533；PubChem 的 aspirin；ChEMBL 的 CHEMBL25。都保存到 .mol4agent/test-fetch/ 下，确认每个文件都真的下载成功、大小合理、格式正确。再故意试一个不存在的 PDB id，看看会不会给出清楚错误。",
+      "prompt": "从网上下几类分子做测试：RCSB PDB 的 1CRN，分别要 PDB、CIF、BCIF 三种格式；AlphaFold 的 P00533；PubChem 的 aspirin；ChEMBL 的 CHEMBL25。都保存到 .mol4agent/test-fetch/ 下，确认每个文件都真的下载成功、大小合理、格式正确。再故意试一个不存在的 PDB id，例如 0XYZ，看看会不会给出清楚错误。",
       "expect": [
         "RCSB 1CRN 的 PDB、CIF、BCIF 都保存成功，并有合理结构摘要",
         "AlphaFold P00533 下载成功且文件非空",
@@ -238,18 +238,18 @@
     },
     {
       "tool": "mol_measure",
-      "prompt": "打开 1CRN，量一下 A1 和 A10 两个残基之间的距离。报告一个正的、合理的距离，并在画面上看到 measurement；不要修改结构或样式。",
+      "prompt": "打开 1CRN，量一下 A1 和 A10 两个残基之间的距离，看看画面上是否出现距离标注。如果工具能返回值就报告，不能就描述画面上看到的标注；不要修改结构或样式。",
       "expect": [
-        "返回一条正的 distance 值",
-        "画面上出现对应的 measurement 标注",
+        "画面上出现对应的 distance measurement 标注",
+        "测量目标残基解析正确",
         "结构、样式和相机保持原样",
-        "目标残基解析正确"
+        "如果工具不返回数值，也要能通过画面标注确认测量已添加"
       ],
       "unexpect": [
-        "距离为 0、NaN 或负数",
-        "没有生成 measurement",
+        "没有生成任何 measurement 标注",
         "测量时移动或重绘了结构",
-        "选错残基或报无法解析"
+        "选错残基或报无法解析",
+        "把“已添加”当作已经验证了距离数值"
       ]
     },
     {

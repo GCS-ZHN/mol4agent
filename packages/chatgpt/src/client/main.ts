@@ -272,7 +272,7 @@ async function applyScene(scene: SceneSnapshot): Promise<boolean> {
         const data = await readStructure(scene, primary)
         await currentViewer.load(
           { data, format: primary.format, label: primary.label },
-          { id: primary.id },
+          { id: primary.id, ...(scene.model === undefined ? {} : { model: scene.model }) },
         )
         loadedStructureIds = [primary.id]
       }
@@ -317,6 +317,9 @@ async function applyScene(scene: SceneSnapshot): Promise<boolean> {
         if (!result.ok) console.warn('[mol4agent]', result.message)
         if (commands[offset]?.op === 'align') {
           await deliverAlign(scene.sceneId, firstIndex + offset, result)
+        }
+        if (commands[offset]?.op === 'model') {
+          await deliverModel(scene.sceneId, firstIndex + offset, result)
         }
       }
       appliedCommands = scene.commands.length
@@ -437,6 +440,25 @@ async function deliverAlign(
   }).catch(reason => { console.warn('[mol4agent] align delivery failed', reason) })
 }
 
+async function deliverModel(
+  sceneId: string,
+  commandIndex: number,
+  result: CommandResult,
+): Promise<void> {
+  const data = result.ok ? result.data as { model?: number; modelCount?: number } | undefined : undefined
+  const answer = result.ok && typeof data?.model === 'number' && typeof data.modelCount === 'number'
+    ? { ok: true, model: data.model, modelCount: data.modelCount }
+    : { ok: false, message: result.ok ? 'the viewer returned no model information' : result.message }
+  await app.callServerTool({
+    name: 'mol_model_deliver',
+    arguments: {
+      sceneId,
+      commandIndex,
+      data: JSON.stringify(answer),
+    },
+  }).catch(reason => { console.warn('[mol4agent] model delivery failed', reason) })
+}
+
 async function deliverInspect(pending: PendingInspect): Promise<void> {
   try {
     const currentViewer = await ensureViewer()
@@ -507,12 +529,16 @@ async function captureWithContent(viewer: MolViewer, capture: PendingCapture): P
   let last: Uint8Array | undefined
   for (let attempt = 0; attempt < 3; attempt += 1) {
     await waitForRenderable(viewer, 10_000)
+    // A three-atom water covers less than one pixel of the 96x72 probe after
+    // downsampling. Keep the normal protein threshold, but require only one
+    // visible sample for tiny scenes instead of rejecting a real render.
+    const minimumFraction = viewer.diagnostics().atoms <= 32 ? 1 / (96 * 72) : 0.005
     last = await viewer.capture({
       width: capture.width,
       height: capture.height,
       transparent: capture.transparent,
     })
-    if (await hasVisibleContent(last)) return last
+    if (await hasVisibleContent(last, minimumFraction)) return last
     await sleep(350)
   }
   if (last === undefined) throw new Error('the viewer produced no image')
@@ -542,7 +568,7 @@ async function waitForRenderable(viewer: MolViewer, timeoutMs: number): Promise<
   }
 }
 
-async function hasVisibleContent(png: Uint8Array): Promise<boolean> {
+async function hasVisibleContent(png: Uint8Array, minimumFraction = 0.005): Promise<boolean> {
   if (typeof createImageBitmap !== 'function') return true
   let bitmap: ImageBitmap | undefined
   try {
@@ -568,7 +594,7 @@ async function hasVisibleContent(png: Uint8Array): Promise<boolean> {
         + Math.abs((data[index + 3] ?? 0) - a0)
       if (delta > 24) different += 1
     }
-    return different / (width * height) >= 0.005
+    return different / (width * height) >= minimumFraction
   } catch {
     return true
   } finally {

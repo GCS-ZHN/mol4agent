@@ -55,6 +55,7 @@ test('lists the agent tools and the viewer resource', async t => {
     'mol_focus',
     'mol_measure',
     'mol_inspect',
+    'mol_model',
     'mol_align',
     'mol_tmscore',
     'mol_capture',
@@ -67,6 +68,7 @@ test('lists the agent tools and the viewer resource', async t => {
     'mol_tmscore_deliver',
     'mol_tmscore_fail',
     'mol_align_deliver',
+    'mol_model_deliver',
     'mol_session_export_deliver',
     'mol_session_export_fail',
     'mol_session_import_deliver',
@@ -133,6 +135,25 @@ test('summarizes a PDB and renders its chains', async t => {
   assert.match(text, /residues:/)
 })
 
+test('mol_info classifies coordinate-only XYZ and GRO water samples', async t => {
+  const { client } = await withClient(t)
+  const xyz = await client.callTool({
+    name: 'mol_info',
+    arguments: { path: join(repoRoot, 'fixtures/formats/water.xyz') },
+  })
+  assert.equal(xyz.isError, undefined)
+  assert.match(xyz.content[0].text, /kind: ligand|ligand/)
+  assert.match(xyz.content[0].text, /ligands: XYZ x1/)
+
+  const gro = await client.callTool({
+    name: 'mol_info',
+    arguments: { path: join(repoRoot, 'fixtures/formats/water.gro') },
+  })
+  assert.equal(gro.isError, undefined)
+  assert.match(gro.content[0].text, /water/)
+  assert.doesNotMatch(gro.content[0].text, /polymer/)
+})
+
 test('mol_fetch downloads a database entry and opens the saved file', async t => {
   const payload = await readFile(fixture)
   const requests = []
@@ -187,6 +208,36 @@ test('mol_fetch rejects invalid entry ids and mismatched targets before download
   assert.match(badTarget.content[0].text, /maps to mmcif/)
 
   assert.deepEqual(requests, [])
+})
+
+test('mol_fetch summarizes RCSB BCIF from its matching mmCIF', async t => {
+  const payloads = {
+    'https://models.rcsb.org/1CRN.bcif': await readFile(join(repoRoot, 'fixtures/formats/1crn.bcif')),
+    'https://files.rcsb.org/download/1CRN.cif': await readFile(join(repoRoot, 'fixtures/1crn.cif')),
+  }
+  const requests = []
+  const { client } = await withClient(t, {
+    fetchImpl: async input => {
+      const url = String(input)
+      requests.push(url)
+      const payload = payloads[url]
+      return payload === undefined
+        ? new Response('not found', { status: 404 })
+        : new Response(payload, { status: 200 })
+    },
+  })
+  const fetched = await client.callTool({
+    name: 'mol_fetch',
+    arguments: { entry_id: '1crn', source_db: 'rcsb-bcif', target_path: '1crn.bcif' },
+  })
+  assert.equal(fetched.isError, undefined)
+  const text = fetched.content[0].text
+  assert.match(text, /atoms: 327, residues: 46/)
+  assert.doesNotMatch(text, /summary unavailable/)
+  assert.deepEqual(requests, [
+    'https://models.rcsb.org/1CRN.bcif',
+    'https://files.rcsb.org/download/1CRN.cif',
+  ])
 })
 
 test('reports how the workspace root was resolved', async t => {
@@ -689,6 +740,161 @@ test('adds, lists, and removes structures in one scene', async t => {
   })
   assert.equal(scoped.isError, true)
   assert.match(scoped.content[0].text, /no active structure with id "missing"/)
+})
+
+test('mol_open selects an initial model and rejects out-of-range indexes', async t => {
+  const { client } = await withClient(t)
+  const twoModels = join(repoRoot, 'fixtures/1crn-2models.pdb')
+  const opened = await client.callTool({
+    name: 'mol_open',
+    arguments: { path: twoModels, model: 1 },
+  })
+  assert.equal(opened.isError, undefined)
+  assert.equal(opened.structuredContent?.scene.model, 1)
+  assert.match(opened.content[0].text, /Model index 1 selected/)
+
+  const bad = await client.callTool({
+    name: 'mol_open',
+    arguments: { path: twoModels, model: 2 },
+  })
+  assert.equal(bad.isError, true)
+  assert.match(bad.content[0].text, /model index 2 is out of range/)
+  assert.match(bad.content[0].text, /has 2 models \(0-1\)/)
+})
+
+test('rendezvous: mol_model reports the applied index and viewer errors', async t => {
+  const { client } = await withClient(t, { modelTimeoutMs: 4000 })
+  const twoModels = join(repoRoot, 'fixtures/1crn-2models.pdb')
+  const opened = await client.callTool({ name: 'mol_open', arguments: { path: twoModels } })
+  const scene = opened.structuredContent.scene
+
+  const pending = client.callTool({
+    name: 'mol_model',
+    arguments: { model: 1 },
+  })
+  let poll
+  for (let attempt = 0; attempt < 4; attempt += 1) {
+    poll = await client.callTool({
+      name: 'mol_viewer_poll',
+      arguments: { sceneId: scene.sceneId, revision: scene.revision, timeoutMs: 1000 },
+    })
+    if (poll.structuredContent?.scene?.commands.some(command => command.op === 'model')) break
+  }
+  const polledScene = poll.structuredContent.scene
+  const commandIndex = polledScene.commands.findIndex(command => command.op === 'model')
+  assert.ok(commandIndex >= 0)
+  assert.deepEqual(polledScene.commands[commandIndex], {
+    op: 'model',
+    structureId: 'structure',
+    model: 1,
+  })
+  assert.deepEqual(polledScene.model, 0)
+
+  const answer = await client.callTool({
+    name: 'mol_model_deliver',
+    arguments: {
+      sceneId: scene.sceneId,
+      commandIndex,
+      data: JSON.stringify({ ok: true, model: 1, modelCount: 2 }),
+    },
+  })
+  assert.equal(answer.structuredContent?.matched, true)
+  const switched = await pending
+  assert.equal(switched.isError, undefined)
+  assert.match(switched.content[0].text, /model index 1 \(2 \/ 2/)
+
+  const failing = client.callTool({
+    name: 'mol_model',
+    arguments: { model: 5 },
+  })
+  for (let attempt = 0; attempt < 4; attempt += 1) {
+    poll = await client.callTool({
+      name: 'mol_viewer_poll',
+      arguments: { sceneId: scene.sceneId, revision: polledScene.revision, timeoutMs: 1000 },
+    })
+    if (poll.structuredContent?.scene?.commands.filter(command => command.op === 'model').length === 2) break
+  }
+  const latest = poll.structuredContent.scene
+  const latestIndex = latest.commands.map(command => command.op).lastIndexOf('model')
+  assert.ok(latestIndex >= 0)
+  await client.callTool({
+    name: 'mol_model_deliver',
+    arguments: {
+      sceneId: scene.sceneId,
+      commandIndex: latestIndex,
+      data: JSON.stringify({
+        ok: false,
+        message: 'model index 5 is out of range; this structure has 2 models (0-1)',
+      }),
+    },
+  })
+  const rejected = await failing
+  assert.equal(rejected.isError, true)
+  assert.match(rejected.content[0].text, /model index 5 is out of range/)
+
+  const unknown = await client.callTool({
+    name: 'mol_model',
+    arguments: { structureId: 'missing', model: 0 },
+  })
+  assert.equal(unknown.isError, true)
+  assert.match(unknown.content[0].text, /no active structure with id "missing"/)
+})
+
+test('mol_measure reports a numeric distance from live residue centres', async t => {
+  const { client } = await withClient(t, { inspectTimeoutMs: 4000 })
+  const opened = await client.callTool({ name: 'mol_open', arguments: { path: fixture } })
+  const scene = opened.structuredContent.scene
+  const pending = client.callTool({
+    name: 'mol_measure',
+    arguments: {
+      kind: 'distance',
+      targets: [{ kind: 'residue', chain: 'A', index: 1 }, { kind: 'residue', chain: 'A', index: 10 }],
+    },
+  })
+  let revision = scene.revision
+  for (const [index, center] of [[0, [0, 0, 0]], [1, [3, 4, 0]]]) {
+    let poll
+    for (let attempt = 0; attempt < 6; attempt += 1) {
+      poll = await client.callTool({
+        name: 'mol_viewer_poll',
+        arguments: { sceneId: scene.sceneId, revision, timeoutMs: 1000 },
+      })
+      if (poll.structuredContent?.inspect !== null) break
+    }
+    assert.ok(poll?.structuredContent?.inspect, 'the measurement did not request an inspection')
+    revision = poll.structuredContent.scene?.revision ?? revision
+    const result = {
+      target: `residue A${String(index + 1)}`,
+      detail: 'residues',
+      atoms: 1,
+      residues: 1,
+      chains: 1,
+      models: 1,
+      counts: [],
+      residueRows: [{
+        chain: 'A',
+        seqId: index === 0 ? 1 : 10,
+        labelSeqId: index === 0 ? 1 : 10,
+        compId: 'ALA',
+        kind: 'polymer',
+        atoms: 1,
+        x: center[0],
+        y: center[1],
+        z: center[2],
+      }],
+      styles: [],
+      truncated: false,
+    }
+    const data = gzipSync(Buffer.from(JSON.stringify({ ok: true, result }))).toString('base64')
+    await client.callTool({
+      name: 'mol_inspect_deliver',
+      arguments: { queryId: poll.structuredContent.inspect.queryId, data },
+    })
+  }
+  const measured = await pending
+  assert.equal(measured.isError, undefined)
+  assert.match(measured.content[0].text, /5\.00 A/)
+  assert.equal(measured.structuredContent?.scene.commands.at(-1)?.op, 'measure')
 })
 
 test('rendezvous: inspection answer with appearance and selection groups', async t => {

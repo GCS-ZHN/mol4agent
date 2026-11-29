@@ -19,6 +19,9 @@ const result: InspectResult = {
   residues: 1,
   chains: 1,
   models: 1,
+  model: 4,
+  modelCount: 10,
+  secondaryStructureCounts: { helix: 22, sheet: 23, none: 31 },
   counts: [{ compId: 'ALA', kind: 'polymer', residues: 1, atoms: 2 }],
   residueRows: [{
     chain: 'A',
@@ -26,6 +29,7 @@ const result: InspectResult = {
     labelSeqId: 1,
     compId: 'ALA',
     kind: 'polymer',
+    secondaryStructure: 'sheet',
     atoms: 2,
     x: 1,
     y: 2,
@@ -61,9 +65,11 @@ const result: InspectResult = {
 test('formats totals, appearance, selection groups, rows, atoms, and styles', () => {
   const text = formatInspectResult(result)
   assert.match(text, /<inspect target="chain A" detail="atoms">/)
+  assert.match(text, /model: 4 \/ 10 \(zero-based index 4; 5 \/ 10\)/)
+  assert.match(text, /secondary structure: helix 22, sheet 23, none 31/)
   assert.match(text, /selection: 2 entries, 7 residues, 60 atoms \(entries: 5 residues\/43 atoms, 2 residues\/17 atoms\)/)
   assert.match(text, /- ALA \(polymer\): 1 residue, 2 atoms/)
-  assert.match(text, /- A1 ALA \(polymer\): 2 atoms, center 1 2 3/)
+  assert.match(text, /- A1 ALA \(polymer, sheet\): 2 atoms, center 1 2 3/)
   assert.match(text, /  - N N 1 2 3 b 12\.5/)
   assert.match(text, /  - CA C 2 3 4 alt A/)
   assert.match(text, /- Polymer: cartoon \/ chain-id \/ uniform base #1b9e77 -> visible #22bb5b/)

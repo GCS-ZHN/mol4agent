@@ -19,6 +19,7 @@ const KINDS = new Set([
   'residue',
   'residues',
   'comp',
+  'secondary-structure',
   'schema',
 ])
 
@@ -61,6 +62,11 @@ export function normalizeSelector(value: unknown): StructureSelector {
       }
     case 'comp':
       return { kind, ...scope, compId: requiredString(candidate.compId, 'compId') }
+    case 'secondary-structure':
+      if (candidate.value !== 'helix' && candidate.value !== 'sheet') {
+        throw new Error('selector "value" for secondary-structure must be "helix" or "sheet"')
+      }
+      return { kind, ...scope, value: candidate.value }
     case 'schema':
       if (typeof candidate.schema !== 'object' || candidate.schema === null) {
         throw new Error('"schema" selector needs a schema object')
