@@ -14,7 +14,7 @@ mol4agent 的 DeepSeek Harness（DSH）适配包：右侧栏分子文档预览�
   该 `.molx` 时总会创建自己的 tab，并恢复结构、样式、镜头、测量、标签与选择。
   文件树里的 `.molx` 也走同一个结构预览器。
 - **agent 工具**：`mol_info`、`mol_inspect`、`mol_interface`、`mol_fetch`、
-  `mol_open`、`mol_model`、`mol_add_structure`、`mol_align`、`mol_tmscore`、
+  `mol_open`、`mol_model`、`mol_set_assembly`、`mol_add_structure`、`mol_align`、`mol_tmscore`、
   `mol_remove_structure`、`mol_list_structures`、`mol_style`、`mol_select`、
   `mol_focus`、`mol_measure`、`mol_capture`、`mol_export_session`。
 - **多结构场景**：一个 tab 页面可同时容纳多个结构，每个都有稳定 id；
@@ -91,6 +91,7 @@ session、projection、UI。`@gcszhn/mol4agent-core` 只接收字节 + 显式 fo
 | `mol_remove_structure` | `tab?`、`structureId` | 追加 `remove-structure`；其他结构保留。 |
 | `mol_list_structures` | `tab?` | 列出 tab 中当前结构及其 id、label、format 和请求的 assembly。 |
 | `mol_model` | `tab?`、`structureId?`、`model` | 把指定结构切到零基 model/frame。表示、颜色、镜头和 tab 其余状态保持不变。阻塞等待浏览器回报 `model`/`modelCount`。 |
+| `mol_set_assembly` | `tab?`、`structureId?`、`assembly` | 把指定结构重建为 `"first"`、`"all"` 或声明的组装 id；id、相邻结构、表示、镜头和叠合变换保持不变。 |
 | `mol_style` | `tab?`、`type?`、`color?`、`target?`、`replace?`、`colorParams?` | 给指定 tab（默认活动 tab）追加 `represent`。`replace` 默认 `true`：先清空当前表示再绘制（带 `structureId` 的 target 只清空该结构）；传 `replace: false` 保留已有表示并叠加。`target` 只限定新表示的覆盖范围，不隐含替换或叠加。`colorParams.value` 只对 `uniform` 生效，可传 CSS 名称（`"red"`）、十六进制（`"#ff0000"`）或整数（`16711680`）；非法颜色会被拒绝，结果会回显解析后的十六进制。 |
 | `mol_select` | `tab?`、`target`、`mode?`、`focus?` | 追加 `select`；`mode` 为 `select` 或 `highlight`。 |
 | `mol_focus` | `tab?`、`target?` | 追加 `focus`；不传 target 聚焦整个结构。 |
@@ -214,6 +215,7 @@ Host 会先通过 AlphaFold JSON API 解析 `0.pdbUrl`，再下载实际文件�
 | `mol_add_structure` | 添加 `structures[]` 条目（含 `assembly`）；可选追加目标结构上的 `represent`/`focus` |
 | `mol_align` | 追加 `{ op: 'align', reference, target, method?, referenceChain?, targetChain? }` |
 | `mol_model` | 追加 `{ op: 'model', structureId, model }`，并添加 pending model 结果 |
+| `mol_set_assembly` | 追加 `{ op: 'assembly', structureId, assembly }` |
 | `mol_open` model | 在 tab scene 上保存初始零基 `model`，client 直接加载 |
 | `mol_remove_structure` | 追加 `{ op: 'remove-structure', structureId }` |
 | `mol_list_structures` | 无；只读 projection 中的结构列表 |
@@ -485,8 +487,8 @@ dsh plugin --profile desktop add @gcszhn/mol4agent-deepseekharness@0.5.0
   `structureId` 可指定单个结构。标签（label）还没有暴露成工具。
 - `mol_align` 会返回 RMSD/TM-score/对齐长度；`mol_tmscore` 不移动任何结构，
   独立比较两个选择。
-- 组装选择只在加载时提供：`mol_open`/`mol_add_structure` 的 `assembly`。要切换
-  已打开的 tab，请用新的选择重新打开该路径（新的 `sceneKey` 会重新加载）。
+- 组装选择既可以在加载时提供（`mol_open`/`mol_add_structure` 的 `assembly`），
+  也可以用 `mol_set_assembly` 原地切换；后者保留结构 id、表示、镜头和叠合变换。
   `"all"` 构建的是文件 model，而不是把所有声明组装做对称展开后合并，因此当
   某个组装靠对称操作生成时，它可能比单独加载该组装显示的拷贝少。默认
   `"first"` 保持 Mol* 行为；如果漏掉链，`mol_inspect` 会通过 `notLoaded` 报告。

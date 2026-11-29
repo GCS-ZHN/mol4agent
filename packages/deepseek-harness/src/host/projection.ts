@@ -197,6 +197,28 @@ function foldToolCall(state: MolSessionState, name: string, callId: string, argu
       }
     }
 
+    case 'mol_set_assembly': {
+      const tab = tabOf(state, args)
+      if (tab === undefined) return state
+      const structureId = typeof args.structureId === 'string' && args.structureId !== ''
+        ? args.structureId
+        : 'structure'
+      if (!activeStructures(tab).some(structure => structure.id === structureId)) return state
+      if (!isAssemblySelection(args.assembly)) return state
+      const assembly = args.assembly.trim()
+      const command: MolCommand = { op: 'assembly', structureId, assembly }
+      const structures = structuresOfScene(tab).map(structure =>
+        structure.id === structureId ? { ...structure, assembly } : structure)
+      return {
+        ...state,
+        revision: state.revision + 1,
+        tabs: {
+          ...state.tabs,
+          [tab.path]: { ...tab, structures, commands: [...tab.commands, command] },
+        },
+      }
+    }
+
     case 'mol_add_structure': {
       const tab = tabOf(state, args)
       if (tab === undefined) return state

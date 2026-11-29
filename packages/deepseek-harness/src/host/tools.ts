@@ -645,6 +645,43 @@ export function registerTools(ctx: Context, options: MolToolOptions): void {
   }))
 
   ctx.tools.register(defineTool({
+    name: 'mol_set_assembly',
+    description: 'Rebuild one loaded structure with another biological assembly, keeping its id, '
+      + 'neighbouring structures, representations, camera pose, and alignment transform. '
+      + 'Use mol_info to see the declared assembly ids and mol_inspect notLoaded to find chains '
+      + 'the current assembly left out.',
+    parameters: {
+      tab: { type: 'string', description: TAB_HELP },
+      structureId: { type: 'string', description: `Structure id whose assembly changes. Defaults to "structure". ${STRUCTURE_ID_HELP}` },
+      assembly: { type: 'string', required: true, description: ASSEMBLY_HELP },
+    },
+    isConcurrencySafe: () => false,
+    output: {
+      schema: { type: 'string' },
+      render: (_args, text) => [{ type: 'text', text }],
+    },
+    async execute(args, exec) {
+      const agent = requireAgent(exec)
+      const scene = requireScene(options, agent, args.tab, 'switching assemblies')
+      const structureId = args.structureId ?? 'structure'
+      const structure = activeStructuresOf(scene).find(item => item.id === structureId)
+      if (structure === undefined) {
+        throw new ToolArgsError([`no loaded structure with id "${structureId}"`, 'use mol_list_structures to see ids'])
+      }
+      if (typeof args.assembly !== 'string' || args.assembly.trim() === '') {
+        throw new ToolArgsError(['assembly must be "first", "all", or a declared assembly id'])
+      }
+      let assembly = args.assembly.trim()
+      if (!isMolxFile(structure.path)) {
+        const file = await resolveMoleculeFile(ctx, agent, structure.path, options.maxFileBytes, exec.signal)
+        assembly = assertAssembly(file, assembly)
+      }
+      return `Switched structure "${structureId}" to assembly ${assembly}. `
+        + 'Use mol_inspect to read the new hierarchy and styles.'
+    },
+  }))
+
+  ctx.tools.register(defineTool({
     name: 'mol_style',
     description: 'Change the representation or color theme of a molecular viewer tab page. '
       + 'Replaces the current representations by default; pass replace:false to overlay a new style on top. target narrows which part the new representation covers.',
