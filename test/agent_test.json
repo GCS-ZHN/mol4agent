@@ -30,5 +30,311 @@
         "查看器超时、无响应，或截图不是 ready"
       ]
     }
+  ],
+  "single": [
+    {
+      "tool": "mol_open",
+      "prompt": "我想确认各种结构文件都能正常打开。用 fixtures/formats 里的文件，分别打开 1crn.pdb、1crn.cif、1crn.mmcif、1crn.bcif、aspirin.sdf、water.mol2、water.xyz、water.gro、1crn.pdbqt、1crn.pqr，再试一下 gzip 的 1crn.pdb.gz 和 1crn.cif.gz。每打开一个都看一眼 viewer 是否真的显示出来，确认文件名、格式和结构数量对得上，不要停在空白页或报错。",
+      "expect": [
+        "PDB、CIF、mmCIF、BCIF 都能打开并显示 1CRN，约 46 个残基",
+        "SDF 打开 aspirin 小分子，MOL2/XYZ/GRO 打开 water 样例",
+        "PDBQT 和 PQR 也能打开 1CRN",
+        "gzip 的 pdb/cif 与未压缩版本一样正常打开",
+        "每次打开后 viewer 都是可见的，没有空白页或未捕获错误",
+        "不同格式各自独立，不会互相串成同一个 scene"
+      ],
+      "unexpect": [
+        "任何支持的格式被拒绝或报 unsupported",
+        "BCIF、PDBQT、PQR 或 gzip 文件打开后为空",
+        "打开的是上一种格式的残留 scene",
+        "viewer 超时或页面一直 loading",
+        "格式正确但结构数量明显不对，例如 1CRN 变成 0 个结构"
+      ]
+    },
+    {
+      "tool": "mol_open",
+      "prompt": "打开 fixtures/7czd-5jds-multi-snapshot.molx 这个会话文件。我想看看它是否真的作为一个独立会话打开，里面有两个可切换的 snapshot：第一个是 7CZD，第二个是 7CZD 加 5JDS。确认两个 snapshot、两个结构、样式和镜头都能恢复，不要把它当成普通结构文件加载，也不要用旧的 import 工具。",
+      "expect": [
+        "以独立会话 tab 打开，tab 以 .molx 路径标识",
+        "恢复出 7CZD 和 5JDS 两个结构",
+        "会话里能看到两个 snapshot，切换后结构与样式正确恢复",
+        "当前画面不是空白，原结构 tab 不受影响",
+        "没有再出现 mol_import_session 这个旧入口"
+      ],
+      "unexpect": [
+        "把 .molx 当普通结构格式加载失败",
+        "只恢复出一个结构，或丢了一个 snapshot",
+        "打开后复用旧 tab，而不是独立 tab",
+        "会话样式、结构或镜头明显丢失",
+        "需要调用已删除的 import 工具才能恢复"
+      ]
+    },
+    {
+      "tool": "mol_fetch",
+      "prompt": "从网上下几类分子做测试：RCSB PDB 的 1CRN，分别要 PDB、CIF、BCIF 三种格式；AlphaFold 的 P00533；PubChem 的 aspirin；ChEMBL 的 CHEMBL25。都保存到 .mol4agent/test-fetch/ 下，确认每个文件都真的下载成功、大小合理、格式正确。再故意试一个不存在的 PDB id，看看会不会给出清楚错误。",
+      "expect": [
+        "RCSB 1CRN 的 PDB、CIF、BCIF 都保存成功，并有合理结构摘要",
+        "AlphaFold P00533 下载成功且文件非空",
+        "PubChem aspirin 与 ChEMBL CHEMBL25 下载成功",
+        "所有目标文件位于 .mol4agent/test-fetch/ 下，后缀与格式匹配",
+        "不存在的 entry 返回明确错误，不写零字节文件"
+      ],
+      "unexpect": [
+        "任何来源返回 404、认证错误或零字节文件",
+        "PDB/CIF/BCIF 后缀或内容不匹配",
+        "AlphaFold/PubChem/ChEMBL 的 entry 解析错误",
+        "不存在的 entry 被静默接受，或留下损坏文件",
+        "下载后没有返回任何可读的摘要或路径"
+      ]
+    },
+    {
+      "tool": "mol_info",
+      "prompt": "不打开 viewer，只用文件摘要检查几个结构：1crn.pdb、1crn.cif、aspirin.sdf、water.xyz、1d3z.pdb。告诉我每个文件的链、残基/原子数、配体和 model 数；1D3Z 要能看出是 10 个 model 的 ensemble，不要把整个文件当纯文本读出来。",
+      "expect": [
+        "1CRN PDB/CIF 摘要为约 46 个残基、单链蛋白",
+        "aspirin.sdf 是 1 个分子记录",
+        "water.xyz 能识别为小分子/水结构",
+        "1D3Z 摘要显示 10 个 model、76 个残基、约 12310 个原子",
+        "整个过程不打开 viewer，也不输出整份文件文本"
+      ],
+      "unexpect": [
+        "摘要报解析错误或返回空 summary",
+        "1D3Z 的 modelCount 被报成 1",
+        "把结构文件内容整段打印出来",
+        "为了摘要而打开 viewer",
+        "不同文件的摘要互相混淆"
+      ]
+    },
+    {
+      "tool": "mol_align",
+      "prompt": "打开 7CZD 和 5JDS。注意 5JDS 的 PD-L1 是 A 链，7CZD 的 PD-L1 是 B 链，不要把 5JDS 的 B 链当成 PD-L1。把 5JDS 的 A 链对齐到 7CZD 的 B 链，报告 RMSD、对齐残基数和 TM-score。对齐后 7CZD 应该不动，5JDS 应该移动到 7CZD 的坐标系；再看一下 7CZD B18 和 5JDS A18 的中心，应该很接近。",
+      "expect": [
+        "5JDS 的 A 链对齐到 7CZD 的 B 链",
+        "RMSD 约 1.29 Å，115 个对齐残基，TM-score 约 0.8729/0.9456",
+        "7CZD 保持不动，5JDS 被移动到 7CZD 的坐标系",
+        "7CZD B18 与 5JDS A18 的中心距离约 1.2 Å",
+        "对齐后画面中两条 PD-L1 链重合"
+      ],
+      "unexpect": [
+        "错把 5JDS 的 B 链当 PD-L1，得到约 3.71 Å",
+        "reference 结构也被移动",
+        "没有返回 RMSD/TM-score 或结果明显异常",
+        "对齐后两条 PD-L1 链仍明显分离",
+        "用 sequence 方法代替 tm-align 却没有说明"
+      ]
+    },
+    {
+      "tool": "mol_tmscore",
+      "prompt": "还是 7CZD 和 5JDS，但这次只做只读评分：把 7CZD 的 B 链和 5JDS 的 A 链比较 TM-score/RMSD，不要移动任何结构，也不要改变当前样式和镜头。结果应该和刚才对齐时的指标一致。",
+      "expect": [
+        "返回约 RMSD 1.29 Å、115 个对齐残基、TM-score 0.8729/0.9456",
+        "两个结构都没有移动，画面和相机保持原样",
+        "结果与 align 步骤的指标一致"
+      ],
+      "unexpect": [
+        "为了评分而移动了结构",
+        "返回 0 或空结果",
+        "把 5JDS B 链当成 PD-L1",
+        "修改了颜色、样式或相机"
+      ]
+    },
+    {
+      "tool": "mol_add_structure",
+      "prompt": "打开 7CZD，然后把 5JDS 追加到同一个 scene 里，不要替换 7CZD。确认原来的 7CZD 还是主结构，5JDS 有一个独立的 structure id，两个结构可以分别被选中和着色。",
+      "expect": [
+        "scene 中同时有 7CZD 和 5JDS 两个结构",
+        "7CZD 的主 id 仍是 structure，5JDS 得到新的独立 id",
+        "追加后 7CZD 没有被替换或重复",
+        "两个结构可以分别被后续操作定位"
+      ],
+      "unexpect": [
+        "追加操作替换掉了 7CZD",
+        "两个结构合并成一个，或 5JDS 没有独立 id",
+        "出现重复 id 或 scene 中只有一个结构",
+        "viewer 需要重新加载才能看到第二个结构"
+      ]
+    },
+    {
+      "tool": "mol_list_structures",
+      "prompt": "打开 7CZD，再追加 5JDS，然后列出当前 scene 的结构。确认列表里正好有两个结构、顺序正确、主结构 id 是 structure；再打开一个单结构文件，确认列表只剩一个。",
+      "expect": [
+        "双结构 scene 列出两个结构，id/标签正确",
+        "主结构 id 为 structure，追加结构有独立 id",
+        "单结构 scene 只列出一个结构",
+        "列表顺序与打开/追加顺序一致"
+      ],
+      "unexpect": [
+        "双结构 scene 只列出一个或列出重复结构",
+        "主结构 id 不再是 structure",
+        "单结构 scene 仍列出旧结构",
+        "列表需要重新加载才有内容"
+      ]
+    },
+    {
+      "tool": "mol_remove_structure",
+      "prompt": "打开 7CZD，追加 5JDS，然后把 5JDS 从 scene 里移除。确认 7CZD 还在、viewer 没被清空；再移除一个不存在的 id，应该给出明确错误，而不是把整个 scene 清掉。",
+      "expect": [
+        "移除 5JDS 后只剩 7CZD",
+        "移除后 viewer 仍可见，7CZD 样式/镜头不受影响",
+        "移除不存在 id 返回明确错误",
+        "错误操作不会清空 scene"
+      ],
+      "unexpect": [
+        "移除 5JDS 时把 7CZD 也删了",
+        "移除非存在 id 时静默成功",
+        "移除后 viewer 变空白或需要重新打开",
+        "残留 5JDS 的组件或表示"
+      ]
+    },
+    {
+      "tool": "mol_style",
+      "prompt": "打开 1D3Z 的默认第一个 model，把整体改成红色 stick；然后把所有 sheet 残基叠上 cartoon，底层红色 stick 必须保留。检查当前样式、颜色和二级结构，确保红色的是 bond-only stick，sheet 上是 cartoon overlay。",
+      "expect": [
+        "整体为 ball-and-stick / uniform / #ff0000，表现为红色纯键 stick",
+        "所有 sheet 残基叠加 cartoon，CS 染色为 secondary-structure",
+        "底层红色 stick 没有被清除",
+        "最终有两个 representation：红色 base 与 sheet cartoon",
+        "二级结构仍是 helix 22、sheet 23、none 31"
+      ],
+      "unexpect": [
+        "licorice 被静默渲染成 cartoon",
+        "sheet overlay 没有出现或把整个结构都改了",
+        "红色 stick 被 sheet cartoon 覆盖丢失",
+        "颜色不是 #ff0000，或出现额外错误表示",
+        "样式修改后 viewer 空白"
+      ]
+    },
+    {
+      "tool": "mol_select",
+      "prompt": "打开 7CZD，把 PD-L1 的 B 链高亮出来。确认只有 B 链被高亮，其他链和整体样式不受影响，相机也不要被移动。",
+      "expect": [
+        "B 链被高亮/选中",
+        "其他链保持原样，没有被误选",
+        "相机的视角没有因为选择而改变",
+        "高亮后画面仍可正常交互"
+      ],
+      "unexpect": [
+        "整条结构都被高亮",
+        "选错链，例如高亮了 A 链",
+        "选择操作移动了相机",
+        "高亮后样式或结构被重置"
+      ]
+    },
+    {
+      "tool": "mol_focus",
+      "prompt": "打开 7CZD，把相机聚焦到 PD-L1 的 B 链，确认画面以 B 链为中心。然后聚焦整体，确认又能看到完整结构；聚焦不应修改结构本身。",
+      "expect": [
+        "聚焦 B 链后相机以该链为中心",
+        "聚焦整体后能看到完整结构",
+        "结构、样式和选择没有被修改",
+        "相机变化平滑，不需要重新加载 viewer"
+      ],
+      "unexpect": [
+        "聚焦没有效果或相机停在前一位置",
+        "聚焦错链",
+        "聚焦时重置了样式/选择",
+        "需要重新打开 viewer 才能看到结果"
+      ]
+    },
+    {
+      "tool": "mol_measure",
+      "prompt": "打开 1CRN，量一下 A1 和 A10 两个残基之间的距离。报告一个正的、合理的距离，并在画面上看到 measurement；不要修改结构或样式。",
+      "expect": [
+        "返回一条正的 distance 值",
+        "画面上出现对应的 measurement 标注",
+        "结构、样式和相机保持原样",
+        "目标残基解析正确"
+      ],
+      "unexpect": [
+        "距离为 0、NaN 或负数",
+        "没有生成 measurement",
+        "测量时移动或重绘了结构",
+        "选错残基或报无法解析"
+      ]
+    },
+    {
+      "tool": "mol_inspect",
+      "prompt": "打开 1D3Z 的默认第一个 model，告诉我当前 model 是第几个、总共有几个，二级结构构成是什么，并挑几个 sheet 残基看坐标和当前样式。再单独查一次所有 sheet 残基，确认数量和原子数。二级结构要直接读 Mol* 已经加载的结构，不要重新读 PDB 或自己算。",
+      "expect": [
+        "当前 model 为第 1 个（model index 0），共 10 个",
+        "secondary structure 为 helix 22、sheet 23、none 31",
+        "residue 行带 sheet/helix/none 标签，并有坐标和样式",
+        "单独查 sheet 返回 23 个残基、417 个原子，全部为 sheet",
+        "没有重新读取 PDB 或调用独立 SS 计算"
+      ],
+      "unexpect": [
+        "看不到二级结构或全部 unknown",
+        "model 报成 1/1 而不是 1/10",
+        "sheet 查询为空或返回非 sheet 残基",
+        "为了查询 SS 重新读取 PDB",
+        "查询的是非当前 model"
+      ]
+    },
+    {
+      "tool": "mol_model",
+      "prompt": "打开 1D3Z，默认先看第一个 model，然后切到第 6 个 model。确认 model 编号和 total 正确，坐标发生变化，但颜色、样式和二级结构统计保持不变。再试第 11 个 model，应该不存在，要给出明确错误，并仍停在第 6 个 model。",
+      "expect": [
+        "初始 model 0/10，切换后 model 5/10（第 6 个）",
+        "A1 等残基坐标发生变化",
+        "颜色、licorice/cartoon 样式和二级结构计数不变",
+        "第 11 个 model 返回越界错误",
+        "错误后仍停留第 6 个 model，画面不丢失"
+      ],
+      "unexpect": [
+        "切换后编号不变或显示 1/1",
+        "坐标不变化",
+        "model 切换丢失样式或 SS",
+        "第 11 个 model 被接受或 viewer 卡死",
+        "错误后回到 model 0 或画面空白"
+      ]
+    },
+    {
+      "tool": "mol_capture",
+      "prompt": "打开 1CRN，截一张当前 viewport 的图。确认返回的是有效 PNG、页面状态是 ready、不是全黑或空白；截图尺寸和内容合理。",
+      "expect": [
+        "返回有效 PNG，尺寸符合请求",
+        "页面状态 ready，结构可见",
+        "图像不是全黑/空白，能看到 1CRN 结构",
+        "截图不会改变当前 viewer 状态"
+      ],
+      "unexpect": [
+        "截图超时或返回错误",
+        "页面状态不是 ready",
+        "PNG 为全黑、空白或损坏",
+        "截图后 viewer 被重置"
+      ]
+    },
+    {
+      "tool": "mol_export_session",
+      "prompt": "打开 1D3Z 默认第一个 model，把当前会话导出到 .mol4agent/sessions/1d3z-single-export.molx。确认文件写成功、大小合理；导出过程不要改变当前画面。",
+      "expect": [
+        "生成 .mol4agent/sessions/1d3z-single-export.molx",
+        "文件大小合理且非空",
+        "导出后当前 viewer 仍可正常使用",
+        "导出内容应包含当前结构状态"
+      ],
+      "unexpect": [
+        "导出失败或写零字节文件",
+        "导出后 viewer 被清空/重置",
+        "文件路径或后缀错误",
+        "导出过程卡死超过合理时间"
+      ]
+    },
+    {
+      "tool": "mol_interface",
+      "prompt": "不打开 viewer，用 7CZD 的 A 链和 B 链找 8 Å 内的界面残基。报告两侧各自有哪些残基范围、总数量是多少；结果应该非空，并且不要因为文件大就把整份 PDB 当文本打印。",
+      "expect": [
+        "A 链和 B 链都返回非空界面残基范围",
+        "范围/数量合理，可用于后续 style/focus",
+        "不打开 viewer，不打印整份文件内容",
+        "cutoff 默认或指定为 8 Å"
+      ],
+      "unexpect": [
+        "界面为空或报解析错误",
+        "只返回一侧残基",
+        "把整份 PDB 内容输出",
+        "为了计算界面打开 viewer 或重新解析出错误结果"
+      ]
+    }
   ]
 }
