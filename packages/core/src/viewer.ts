@@ -24,6 +24,7 @@ import { alignAndSuperpose } from 'molstar/lib/mol-model/structure/structure/uti
 import { tmAlign } from 'molstar/lib/mol-model/structure/structure/util/tm-align'
 import { Color } from 'molstar/lib/mol-util/color'
 import { modelPositionOf, setStructureModel, type ModelPosition } from './model.ts'
+import { ensureSecondaryStructure } from './secondary-structure.ts'
 import lightCss from 'molstar/build/viewer/theme/light.css'
 import darkCss from 'molstar/build/viewer/theme/dark.css'
 import { summarizeStructure } from './parse/index.ts'
@@ -347,6 +348,7 @@ export async function createMolViewer(options: MolViewerOptions): Promise<MolVie
         'Mol* parsed the file but did not build a structure hierarchy; the format may be unsupported for this file',
       )
     }
+    await ensureSecondaryStructure(plugin, structure)
     // Persist the adapter-facing identity in Mol* state so a `.molx` export
     // round-trips the same structure ids and formats instead of renumbering.
     await tagStructure(plugin, cellRef, id, data.format, data.label)
@@ -639,6 +641,8 @@ async function setModelForEntry(
     throw new Mol4AgentError('NO_STRUCTURE', `structure "${entry.id}" disappeared while switching models`)
   }
   entry.cellRef = ref.cell.transform.ref
+  const structure = ref.transform?.cell.obj?.data ?? ref.cell.obj?.data
+  if (structure !== undefined) await ensureSecondaryStructure(plugin, structure)
   await tagStructure(plugin, entry.cellRef, entry.id, entry.format, entry.label)
   plugin.canvas3d?.requestDraw()
   return position

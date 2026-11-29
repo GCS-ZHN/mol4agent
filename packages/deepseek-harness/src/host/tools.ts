@@ -81,7 +81,8 @@ const TAB_HELP = 'Tab page id returned by mol_open (its `/`-separated absolute p
 const SELECTOR_HELP =
   'A StructureSelector object. Examples: {"kind":"ligand"}, {"kind":"protein"}, '
   + '{"kind":"chain","chain":"A"}, {"kind":"residues","chain":"A","start":10,"end":25}, '
-  + '{"kind":"residue","chain":"A","index":42}, {"kind":"comp","compId":"ATP"}. '
+  + '{"kind":"residue","chain":"A","index":42}, {"kind":"comp","compId":"ATP"}, '
+  + '{"kind":"secondary-structure","value":"sheet"}. '
   + 'Add "structureId" to target one structure when several are loaded.'
 
 const STRUCTURE_ID_HELP =

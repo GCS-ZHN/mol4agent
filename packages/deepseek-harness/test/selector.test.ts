@@ -24,6 +24,10 @@ test('normalizes structural selectors and auth switches', () => {
   )
   assert.deepEqual(normalizeSelector({ kind: 'comp', compId: 'ATP' }), { kind: 'comp', compId: 'ATP' })
   assert.deepEqual(
+    normalizeSelector({ kind: 'secondary-structure', value: 'sheet' }),
+    { kind: 'secondary-structure', value: 'sheet' },
+  )
+  assert.deepEqual(
     normalizeSelector({ kind: 'schema', schema: { label_comp_id: 'HEM' } }),
     { kind: 'schema', schema: { label_comp_id: 'HEM' } },
   )
@@ -41,6 +45,7 @@ test('rejects malformed selectors with model-actionable errors', () => {
     [{ kind: 'residues', chain: 'A', start: 1 }, /end/],
     [{ kind: 'comp' }, /compId/],
     [{ kind: 'schema' }, /schema/],
+    [{ kind: 'secondary-structure', value: 'strand' }, /helix.*sheet/],
   ]
   for (const [value, expected] of cases) {
     assert.throws(() => normalizeSelector(value), expected)

@@ -13,6 +13,7 @@ import { DefaultPluginSpec } from 'molstar/lib/mol-plugin/spec.js'
 import { StructureElement, type Structure } from 'molstar/lib/mol-model/structure.js'
 import { Mol4AgentError } from '../src/protocol.ts'
 import { inspectViewer } from '../src/inspect-plugin.ts'
+import { applyRepresentation } from '../src/represent.ts'
 import { extractResidues } from '../src/inspect-mol.ts'
 import { modelPositionOf, setStructureModel } from '../src/model.ts'
 import { tagStructure } from '../src/session.ts'
@@ -90,4 +91,24 @@ test('the 1D3Z fixture exposes ten models', async t => {
   const inspected = inspectViewer(plugin, { target: { kind: 'all' }, detail: 'summary' })
   assert.equal(inspected.model, 4)
   assert.equal(inspected.modelCount, 10)
+  assert.equal(inspected.secondaryStructureCounts?.sheet, 23)
+
+  const sheets = inspectViewer(plugin, {
+    target: { kind: 'secondary-structure', value: 'sheet' },
+    detail: 'residues',
+  })
+  assert.ok(sheets.residues > 0)
+  assert.ok(sheets.residueRows?.every(row => row.secondaryStructure === 'sheet'))
+
+  const styled = await applyRepresentation(plugin, {
+    op: 'represent',
+    target: { kind: 'secondary-structure', value: 'sheet' },
+    style: { type: 'cartoon', color: 'uniform', colorParams: { value: 'red' } },
+  })
+  assert.equal(styled.ok, true, styled.ok ? '' : styled.message)
+  const styledSheets = inspectViewer(plugin, {
+    target: { kind: 'secondary-structure', value: 'sheet' },
+    detail: 'summary',
+  })
+  assert.ok(styledSheets.styles.some(style => style.type === 'cartoon'))
 })

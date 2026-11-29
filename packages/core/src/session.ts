@@ -26,6 +26,7 @@ import type { MolFormat, StructureSummary } from './protocol.ts'
 import { Mol4AgentError, isMolFormat, isStructureId } from './protocol.ts'
 import { SummaryBuilder } from './parse/aggregate.ts'
 import { extractResidues } from './inspect-mol.ts'
+import { ensureSecondaryStructure } from './secondary-structure.ts'
 
 /** Tag prefix carrying mol4agent's stable structure id through a `.molx`. */
 export const SESSION_STRUCTURE_ID_TAG = 'mol4agent-structure-id:'
@@ -163,6 +164,15 @@ export async function importSessionBytes(plugin: PluginContext, data: Uint8Array
       plugin.managers.asset.set(asset as never, new File([bytes as unknown as BlobPart], asset.name))
     }
     await plugin.managers.snapshot.setStateSnapshot(snapshot)
+    for (const ref of plugin.managers.structure.hierarchy.current.structures) {
+      const structure = ref.transform?.cell.obj?.data ?? ref.cell.obj?.data
+      if (structure === undefined) continue
+      try {
+        await ensureSecondaryStructure(plugin, structure)
+      } catch (reason) {
+        plugin.log.warn(`[mol4agent] could not attach secondary structure: ${reason instanceof Error ? reason.message : String(reason)}`)
+      }
+    }
     // Drop assets that only the replaced scene referenced, so a later export
     // does not bundle unrelated stale data. Imported ids may have overwritten
     // an old entry; those stay.

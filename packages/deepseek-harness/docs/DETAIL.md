@@ -35,7 +35,7 @@ reattaches it, so camera, representations, and panel state survive a switch
 | Tool | Effect |
 |---|---|
 | `mol_info` | Reads chains, residues, atoms, and ligands without opening a page |
-| `mol_inspect` | Reads the live viewer: current zero-based model index/frame count, per-component counts, residues, atoms with coordinates, the representations drawing the target, and their theme vs visible colour (overpaint + selection marker) |
+| `mol_inspect` | Reads the live viewer: current zero-based model index/frame count, Mol* secondary-structure counts/labels, per-component counts, residues, atoms with coordinates, the representations drawing the target, and their theme vs visible colour (overpaint + selection marker) |
 | `mol_interface` | Finds residues within a cutoff between two chain groups (PDB-like files) |
 | `mol_fetch` | Downloads a database entry (RCSB PDB, AlphaFold, PubChem, ChEMBL) to a workspace path |
 | `mol_open` | Opens a structure or a native Mol* `.molx` session in a tab page (id = absolute path) and makes it active. A structure can select an initial zero-based `model`; a `.molx` path always gets its own session tab and is restored with Mol*'s native importer; structure tabs use primary id `structure` |
@@ -71,6 +71,8 @@ the page answers through `mol4agent_import_session`, and the tool result carries
 the restored structure list as presentation metadata so the projection fills
 that tab's scene log. Both export and `.molx` open need the target viewer tab to
 be mounted, like `mol_capture`.
+
+Secondary-structure selectors: `{"kind":"secondary-structure","value":"sheet"}` (or `"helix"`) use Mol*'s own beta/helix queries and the provider already attached to the loaded structure.
 
 Selections are JSON, for example:
 

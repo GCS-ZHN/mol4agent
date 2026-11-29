@@ -56,6 +56,8 @@ export function compileSelector(selector: StructureSelector): CompiledSelector {
     }
     case 'comp':
       return { elements: { label_comp_id: selector.compId } }
+    case 'secondary-structure':
+      return query(selector.value === 'helix' ? StructureSelectionQueries.helix : StructureSelectionQueries.beta)
     case 'schema':
       return { elements: selector.schema }
   }
@@ -105,6 +107,7 @@ export function describeSelector(selector: StructureSelector): string {
     case 'residue': return `residue ${selector.chain ?? ''}${selector.index}`
     case 'residues': return `residues ${selector.chain ?? ''}${selector.start}-${selector.end}`
     case 'comp': return `comp ${selector.compId}`
+    case 'secondary-structure': return `${selector.value === 'sheet' ? 'beta sheet' : 'helix'} residues`
     case 'schema': return 'custom schema'
   }
 }

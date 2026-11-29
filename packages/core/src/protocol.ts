@@ -132,6 +132,10 @@ export type StructureSelectorScope = {
   readonly structureId?: string
 }
 
+/** Coarse secondary-structure filters exposed by the selector API. */
+export const SECONDARY_STRUCTURE_FILTERS = ['helix', 'sheet'] as const
+export type SecondaryStructureFilter = (typeof SECONDARY_STRUCTURE_FILTERS)[number]
+
 type StructureSelectorBody =
   | { readonly kind: 'all' }
   | { readonly kind: 'polymer' }
@@ -144,6 +148,7 @@ type StructureSelectorBody =
   | { readonly kind: 'residue'; readonly chain?: string; readonly index: number; readonly auth?: boolean }
   | { readonly kind: 'residues'; readonly chain?: string; readonly start: number; readonly end: number; readonly auth?: boolean }
   | { readonly kind: 'comp'; readonly compId: string }
+  | { readonly kind: 'secondary-structure'; readonly value: SecondaryStructureFilter }
   | { readonly kind: 'schema'; readonly schema: ElementSchema }
 
 /**
@@ -201,6 +206,10 @@ export interface InspectRequest {
 /** Coarse classification shared with {@link ChainSummary}. */
 export type InspectKind = 'polymer' | 'ligand' | 'water' | 'ion' | 'other'
 
+/** Coarse secondary-structure class, when Mol* has one for the residue. */
+export const INSPECT_SECONDARY_STRUCTURES = ['helix', 'sheet', 'turn', 'bend', 'none', 'other'] as const
+export type InspectSecondaryStructure = (typeof INSPECT_SECONDARY_STRUCTURES)[number]
+
 export interface InspectVector {
   readonly x: number
   readonly y: number
@@ -223,6 +232,8 @@ export interface InspectResidue extends InspectVector {
   readonly labelSeqId: number
   readonly compId: string
   readonly kind: InspectKind
+  /** Coarse Mol* secondary structure for polymer residues. */
+  readonly secondaryStructure?: InspectSecondaryStructure
   readonly atoms: number
   /** Present when the request asked for `atoms` detail. */
   readonly atomRows?: readonly InspectAtom[]
@@ -324,6 +335,8 @@ export interface InspectResult {
   readonly model?: number
   /** Trajectory frame count, when the target is one trajectory. */
   readonly modelCount?: number
+  /** Polymer residue counts by coarse secondary-structure class. */
+  readonly secondaryStructureCounts?: Readonly<Partial<Record<InspectSecondaryStructure, number>>>
   /** Per component id totals, always complete regardless of the row budget. */
   readonly counts: readonly InspectCount[]
   /** Residue rows; present for `residues` and `atoms` detail. */

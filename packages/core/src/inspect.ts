@@ -10,6 +10,7 @@
 import {
   DEFAULT_INSPECT_LIMIT,
   type InspectAppearance,
+  type InspectSecondaryStructure,
   type InspectAtom,
   type InspectCount,
   type InspectDetail,
@@ -29,6 +30,7 @@ export interface ResidueRecord {
   readonly labelSeqId: number
   readonly compId: string
   readonly kind: InspectKind
+  readonly secondaryStructure?: InspectSecondaryStructure
   readonly center: InspectVector
   readonly atoms: readonly InspectAtom[]
 }
@@ -140,6 +142,7 @@ function residueRow(record: ResidueRecord, withAtoms: boolean): InspectResidue {
     labelSeqId: record.labelSeqId,
     compId: record.compId,
     kind: record.kind,
+    ...(record.secondaryStructure === undefined ? {} : { secondaryStructure: record.secondaryStructure }),
     atoms: record.atoms.length,
     ...center,
     ...(withAtoms
@@ -186,6 +189,11 @@ export function buildInspectResult(input: InspectInput): InspectResult {
   const atomCount = ordered.reduce((total, record) => total + record.atoms.length, 0)
   const withAtoms = input.detail === 'atoms'
   const rows = listsResidues(input.detail) ? ordered.slice(0, limit) : undefined
+  const secondaryStructureCounts: Partial<Record<InspectSecondaryStructure, number>> = {}
+  for (const record of ordered) {
+    if (record.secondaryStructure === undefined) continue
+    secondaryStructureCounts[record.secondaryStructure] = (secondaryStructureCounts[record.secondaryStructure] ?? 0) + 1
+  }
   return {
     target: input.target,
     detail: input.detail,
@@ -193,6 +201,7 @@ export function buildInspectResult(input: InspectInput): InspectResult {
     residues: ordered.length,
     chains: input.chains.length,
     models: input.models,
+    ...(Object.keys(secondaryStructureCounts).length === 0 ? {} : { secondaryStructureCounts }),
     ...(input.model === undefined ? {} : { model: input.model }),
     ...(input.modelCount === undefined ? {} : { modelCount: input.modelCount }),
     counts: countCompIds(ordered),

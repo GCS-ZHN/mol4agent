@@ -296,7 +296,13 @@ import { compileSelector, selectorSchema } from '@gcszhn/mol4agent-core'
 
 const compiled = compileSelector({ kind: 'ligand' })
 const schema = selectorSchema({ kind: 'residues', chain: 'A', start: 10, end: 25 })
+const sheets = compileSelector({ kind: 'secondary-structure', value: 'sheet' })
 ```
+
+`secondary-structure` supports `helix` and `sheet`; it reuses Mol*'s own
+helix/beta selection queries. The viewer attaches Mol*'s
+`SecondaryStructureProvider` to loaded structures, so this is read from the
+live structure rather than a separate PDB parse.
 
 ## Inspection
 
@@ -333,8 +339,9 @@ const selected = viewer.inspect({ target: { kind: 'selection' }, detail: 'residu
 | `limit?` | Residue-row budget, default `DEFAULT_INSPECT_LIMIT` (200). Totals and counts always cover the whole target; `truncated` says whether rows were dropped. |
 
 `InspectResult` fields: `target`, `detail`, `atoms`, `residues`, `chains`,
-`models`, `counts`, `residueRows?`, `styles`, `appearance?`, `selection?`,
-`focus?`, `truncated`. `counts` is always present and always complete: it
+`models`, `model?`, `modelCount?`, `secondaryStructureCounts?`, `counts`,
+`residueRows?`, `styles`, `appearance?`, `selection?`, `focus?`, `truncated`.
+Residue rows also carry `secondaryStructure?` for polymer residues. `counts` is always present and always complete: it
 answers "how many waters / Cys / ligands" in the default call.
 
 Rows carry structure identity (`chain`, `seqId` = auth numbering, `labelSeqId`,

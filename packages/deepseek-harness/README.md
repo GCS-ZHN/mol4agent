@@ -86,7 +86,7 @@ away.
 | Tool | Parameters | Behavior |
 |---|---|---|
 | `mol_info` | `path` | Summarize chains, residues, atoms, ligands. Does not open a viewer or change the scene. |
-| `mol_inspect` | `tab?`, `target?`, `detail?`, `limit?` | Read the live viewer: totals, per-component counts, residue rows, or per-atom rows with coordinates, plus the representations/colours drawing the target. `target` accepts any selector or `{"kind":"selection"}` / `{"kind":"focus"}`; `styles` lists, per representation drawing the target, `type`, `color` theme, `size` theme, and both `baseColor` (theme colour) and `visibleColor` (after overpaint and the selection marker) with the `overlays` responsible; `appearance` repeats that pair for the target as a whole. `{kind:"selection"}` reports every selection entry with its own residue/atom totals. `detail` is `summary` (default, includes per-component counts), `residues`, or `atoms`; `limit` caps residue rows (default 200) without truncating totals or counts. For a single trajectory it also returns `model` (zero-based) and `modelCount`. Blocks until the page answers, like `mol_capture`. |
+| `mol_inspect` | `tab?`, `target?`, `detail?`, `limit?` | Read the live viewer: totals, per-component counts, residue rows, or per-atom rows with coordinates, plus the representations/colours drawing the target. `target` accepts any selector or `{"kind":"selection"}` / `{"kind":"focus"}`; `styles` lists, per representation drawing the target, `type`, `color` theme, `size` theme, and both `baseColor` (theme colour) and `visibleColor` (after overpaint and the selection marker) with the `overlays` responsible; `appearance` repeats that pair for the target as a whole. `{kind:"selection"}` reports every selection entry with its own residue/atom totals. `detail` is `summary` (default, includes per-component counts), `residues`, or `atoms`; `limit` caps residue rows (default 200) without truncating totals or counts. For a single trajectory it also returns `model` (zero-based) and `modelCount`; polymer residue rows and `secondaryStructureCounts` report Mol* `helix`/`sheet`/`turn`/`bend`/`none` from the loaded structure. Blocks until the page answers, like `mol_capture`. |
 | `mol_interface` | `path`, `chainsA`, `chainsB`, `cutoff?` | Find interface residues between two chain groups (default 8 Å, 0 < cutoff ≤ 30) in PDB-like files. Returns ranges for `mol_style`/`mol_focus`. |
 | `mol_fetch` | `entry_id`, `target_path`, `source_db?` | Download a structure from an online database and save it at `target_path`. `source_db` defaults to `rcsb-pdb`; see [database sources](#database-sources). A directory target (or trailing slash) appends the source file name, and a suffix-less path gets the source suffix. Returns the saved path plus a summary. |
 | `mol_open` | `path`, `model?`, `type?`, `color?`, `colorParams?`, `select?`, `focus?` | Create/update the tab page keyed by its canonical `/`-separated absolute path and make it active. For a structure file it emits `represent` and optionally `select`/`focus`; `model` selects the initial zero-based model/frame (default 0). A `.molx` path always gets its own session tab keyed by the `.molx` path and is restored with Mol*'s native importer; its bundled style/camera/measurements are preserved. |
@@ -106,6 +106,10 @@ away.
 Representation aliases: `licorice` means bond-only sticks (ball-and-stick with
 the sphere visuals disabled); `ball-and-stick` draws spheres plus sticks.
 Mol* has no separate native `stick` type.
+
+`target: {"kind":"secondary-structure","value":"sheet"}` (or `"helix"`)
+selects Mol*'s beta/helix residues and can be used with `mol_style`,
+`mol_select`, `mol_focus`, and `mol_inspect`; no PDB re-read is involved.
 
 `path` is absolute or relative to the session working directory. `target_path`
 follows the same rule. Files are limited to 64 MiB.
