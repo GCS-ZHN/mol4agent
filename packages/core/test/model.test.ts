@@ -111,4 +111,13 @@ test('the 1D3Z fixture exposes ten models', async t => {
     detail: 'summary',
   })
   assert.ok(styledSheets.styles.some(style => style.type === 'cartoon'))
+
+  await setStructureModel(plugin, cellRef, 7)
+  const afterSwitch = plugin.managers.structure.hierarchy.current.structures[0]?.cell.transform.ref
+  assert.ok(afterSwitch !== undefined)
+  const styledAfterSwitch = inspectViewer(plugin, {
+    target: { kind: 'secondary-structure', value: 'sheet' },
+    detail: 'summary',
+  })
+  assert.ok(styledAfterSwitch.styles.some(style => style.type === 'cartoon'), 'SS style survives model switch')
 })

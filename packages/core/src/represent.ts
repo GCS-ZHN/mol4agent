@@ -20,7 +20,7 @@ import {
   type StructureSelector,
 } from './protocol.ts'
 import { formatColor, parseColor } from './color.ts'
-import { selectionKey, selectorExpression } from './select.ts'
+import { selectionKey, selectorExpression, staticSelectorExpression } from './select.ts'
 
 /**
  * How many fresh all-atom components this viewer has created.
@@ -127,9 +127,13 @@ export async function applyRepresentation(
       : selectionKey(command.target)
     let targeted = 0
     for (const structure of structures) {
+      const data = structure.cell.obj?.data
+      const componentExpression = data === undefined
+        ? expression
+        : staticSelectorExpression(command.target, data) ?? expression
       const component = await plugin.builders.structure.tryCreateComponentFromExpression(
         structure.cell,
-        expression,
+        componentExpression,
         componentKey,
         { label: 'mol4agent selection' },
       )
