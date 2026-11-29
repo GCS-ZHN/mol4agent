@@ -75,8 +75,9 @@ export async function applyRepresentation(
   const colorParams = resolvedColor === undefined ? undefined : { value: resolvedColor }
   const colorSuffix = resolvedColor === undefined ? '' : ` ${formatColor(resolvedColor)}`
   // Mol* 5.x has no native "licorice" provider. Expose it as the stick-like
-  // form of ball-and-stick: bonds stay full-size, atom spheres shrink to a
-  // point. Falling back through the registry would silently draw cartoon.
+  // form of ball-and-stick: disable the sphere visuals and keep full-size
+  // bond cylinders. Falling back through the registry would silently draw
+  // cartoon.
   const stick = style.type === 'licorice'
   const representationType = stick ? 'ball-and-stick' : style.type
   const typeParams = stick ? { sizeFactor: 0.3, visuals: ['intra-bond', 'inter-bond'] } : undefined

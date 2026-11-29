@@ -103,6 +103,10 @@ away.
 | `mol_capture` | `tab?`, `width?`, `height?`, `transparent?` | Block until the target tab delivers a PNG (default 1024×768). Returns an image attachment when the routed model accepts images, plus `savedPath` when available. |
 | `mol_export_session` | `tab?`, `path?` | Serialize the target tab with Mol*'s native `.molx` serializer and write the file. The session bundles loaded structure data (including local files), structures, styles, camera, measurements, labels, and selections. Defaults to `.mol4agent/sessions/session-<timestamp>.molx`; a directory or suffix-less path gets `.molx`. |
 
+Representation aliases: `licorice` means bond-only sticks (ball-and-stick with
+the sphere visuals disabled); `ball-and-stick` draws spheres plus sticks.
+Mol* has no separate native `stick` type.
+
 `path` is absolute or relative to the session working directory. `target_path`
 follows the same rule. Files are limited to 64 MiB.
 

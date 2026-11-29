@@ -94,6 +94,9 @@ session、projection、UI。`@gcszhn/mol4agent-core` 只接收字节 + 显式 fo
 | `mol_capture` | `tab?`、`width?`、`height?`、`transparent?` | 阻塞等待目标 tab 回传 PNG（默认 1024×768）；当前模型支持图片时把图片作为附件返回，并在可用时给出 `savedPath`。 |
 | `mol_export_session` | `tab?`、`path?` | 用 Mol* 原生 `.molx` 序列化目标 tab 并把文件写入工作区。会话包含已加载的结构数据（含本地文件）、多结构、样式、镜头、测量、标签与选择。默认 `.mol4agent/sessions/session-<timestamp>.molx`；目录或无后缀路径会补 `.molx`。 |
 
+表示别名：`licorice` 是纯键（bond-only）表示（ball-and-stick 关闭原子球）；
+`ball-and-stick` 同时显示原子球和键。Mol* 没有独立的原生 `stick` 类型。
+
 `path` 是绝对路径，或相对 session 工作目录；`target_path` 规则相同。文件
 上限 64 MiB；gzip 解压后同样限制 64 MiB。
 

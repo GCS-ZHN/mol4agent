@@ -212,6 +212,10 @@ interface StructureData {
 }
 ```
 
+`licorice` 是 mol4agent 的**纯键（bond-only）**别名：底层用 ball-and-stick 并关闭
+原子球显示；`ball-and-stick` 保留原子球。Mol* 没有独立的原生
+`licorice`/`stick` provider。
+
 ### 颜色
 
 `color` 选择 Mol* 的颜色**主题**（`chain-id`、`element-symbol` 等）；

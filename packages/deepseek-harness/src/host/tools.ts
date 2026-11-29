@@ -234,7 +234,7 @@ export function registerTools(ctx: Context, options: MolToolOptions): void {
     parameters: {
       path: { type: 'string', required: true, description: 'Structure or .molx session path, absolute or relative to the session working directory.' },
       model: { type: 'number', description: 'Zero-based model index to display for a multi-model structure. Defaults to 0.' },
-      type: { type: 'string', enum: REPRESENTATION_TYPES, description: 'Optional representation type; defaults to the adapter preset for a structure and leaves the session style alone for .molx.' },
+      type: { type: 'string', enum: REPRESENTATION_TYPES, description: 'Optional representation type; `licorice` means bond-only sticks, `ball-and-stick` shows spheres plus sticks. Defaults to the adapter preset for a structure and leaves the session style alone for .molx.' },
       color: { type: 'string', enum: COLOR_THEMES, description: 'Optional color theme; defaults to chain-id for a structure and leaves the session style alone for .molx.' },
       colorParams: { type: 'json', description: 'Optional color theme params. For a uniform color pass {"value": "red"}, {"value": "#ff0000"}, or {"value": 16711680}.' },
       select: { type: 'json', description: `Optional selection to highlight after loading. ${SELECTOR_HELP}` },
@@ -331,7 +331,7 @@ export function registerTools(ctx: Context, options: MolToolOptions): void {
       tab: { type: 'string', description: TAB_HELP },
       path: { type: 'string', required: true, description: 'Structure file path, absolute or relative to the session working directory.' },
       id: { type: 'string', description: `Optional structure id. ${STRUCTURE_ID_HELP} Defaults to the next "structure-N".` },
-      type: { type: 'string', enum: REPRESENTATION_TYPES, description: 'Optional initial representation for this structure; defaults to the standard cartoon preset.' },
+      type: { type: 'string', enum: REPRESENTATION_TYPES, description: 'Optional initial representation for this structure; `licorice` means bond-only sticks. Defaults to the standard cartoon preset.' },
       color: { type: 'string', enum: COLOR_THEMES, description: 'Optional color theme for this structure.' },
       colorParams: { type: 'json', description: 'Optional color theme params; colorParams.value applies to uniform.' },
       focus: { type: 'boolean', description: 'Focus the camera on the newly added structure.' },
@@ -613,7 +613,7 @@ export function registerTools(ctx: Context, options: MolToolOptions): void {
       + 'Replaces the current representations by default; pass replace:false to overlay a new style on top. target narrows which part the new representation covers.',
     parameters: {
       tab: { type: 'string', description: TAB_HELP },
-      type: { type: 'string', enum: REPRESENTATION_TYPES, description: 'Representation type, e.g. cartoon or ball-and-stick.' },
+      type: { type: 'string', enum: REPRESENTATION_TYPES, description: 'Representation type. `licorice` means bond-only sticks; `ball-and-stick` shows spheres plus sticks.' },
       color: { type: 'string', enum: COLOR_THEMES, description: 'Color theme, e.g. chain-id, element-symbol, residue-name.' },
       target: { type: 'json', description: `Optional selection the new representation covers; it does not imply replace or overlay. ${SELECTOR_HELP}` },
       replace: { type: 'boolean', description: 'Defaults to true: clear the current representations before drawing. Pass false to keep them and overlay the new style.' },

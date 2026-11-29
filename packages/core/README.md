@@ -216,6 +216,10 @@ Examples:
 }
 ```
 
+`licorice` is a mol4agent alias for a **bond-only** representation: it uses
+ball-and-stick with the sphere visuals disabled. `ball-and-stick` keeps the
+atom spheres. Mol* has no separate native `licorice`/`stick` provider.
+
 ### Colours
 
 `color` selects a Mol* colour **theme** (`chain-id`, `element-symbol`, ...).

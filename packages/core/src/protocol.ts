@@ -31,7 +31,12 @@ export const PRESETS = ['default', 'auto', 'illustrative', 'atomic-detail', 'pol
 
 export type PresetName = (typeof PRESETS)[number]
 
-/** Representation types known to be useful for agent-driven views. */
+/**
+ * Representation types exposed to agents.
+ *
+ * `licorice` is a mol4agent alias, not a Mol* provider: it is rendered as a
+ * bond-only ball-and-stick representation.
+ */
 export const REPRESENTATION_TYPES = [
   'cartoon',
   'ball-and-stick',
@@ -94,6 +99,7 @@ export interface StructureData {
 
 /** A style applied to one structure or one selection inside it. */
 export interface StyleSpec {
+  /** Representation type; `licorice` means bond-only sticks (mol4agent alias). */
   readonly type?: RepresentationType
   readonly color?: ColorTheme
   readonly colorParams?: { readonly value?: string | number }
