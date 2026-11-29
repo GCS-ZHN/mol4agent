@@ -26,6 +26,16 @@
       "import": "./lib/sources.js",
       "default": "./lib/sources.js"
     },
+    "./measure": {
+      "types": "./lib/measure.d.ts",
+      "import": "./lib/measure.js",
+      "default": "./lib/measure.js"
+    },
+    "./summary": {
+      "types": "./lib/summary.d.ts",
+      "import": "./lib/summary.js",
+      "default": "./lib/summary.js"
+    },
     "./react": {
       "types": "./lib/react.d.ts",
       "import": "./lib/react.js",

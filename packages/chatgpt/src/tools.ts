@@ -37,6 +37,8 @@ import {
 } from '@gcszhn/mol4agent-core/protocol'
 import { summarizeStructure } from '@gcszhn/mol4agent-core/parse'
 import { SOURCE_DATABASES, resolveSource, type ResolvedSource } from '@gcszhn/mol4agent-core/sources'
+import { centerOf, measurementUnit, measurementValue, type Point } from '@gcszhn/mol4agent-core/measure'
+import { classifySummaryForDisplay } from '@gcszhn/mol4agent-core/summary'
 import { CaptureHub } from './capture.ts'
 import {
   decodeSessionExport,
@@ -50,7 +52,6 @@ import {
 } from './session.ts'
 import { AlignHub, decodeAlignPayload } from './align.ts'
 import { decodeModelPayload, ModelHub } from './model.ts'
-import { centerOf, measurementUnit, measurementValue, type Point } from './measure.ts'
 import { downloadMoleculeSource, FetchTargetError, resolveFetchTarget } from './fetch.ts'
 import { formatInspectResult } from './format-inspect.ts'
 import { baseNameOf, formatOfFile, isBinaryFormat, isGzipFile, isMolxFile, previewFileExtensions } from './formats.ts'
@@ -666,8 +667,9 @@ export function registerMolTools(server: McpServer, options: MolToolOptions): vo
   server.registerTool('mol_measure', {
     title: 'Measure a distance, angle, or dihedral',
     description: 'Add a distance (exactly 2 targets), angle (exactly 3 targets), or dihedral '
-      + '(exactly 4 targets) measurement between atomic selections in the active viewer. Use '
-      + 'chain/residue/residues/comp/schema selectors, not semantic categories or raw coordinates.',
+      + '(exactly 4 targets) measurement between atomic selections in the active viewer. Returns a '
+      + 'numeric value from live residue centres when available. Use chain/residue/residues/comp/schema '
+      + 'selectors, not semantic categories or raw coordinates.',
     inputSchema: {
       kind: z.enum(['distance', 'angle', 'dihedral']),
       targets: z.array(selectorSchema).min(2).max(4)
@@ -904,10 +906,13 @@ export function registerMolTools(server: McpServer, options: MolToolOptions): vo
   server.registerTool('mol_inspect', {
     title: 'Inspect the live molecular viewer',
     description: 'Read what the molecular viewer currently shows: residue/atom identity, coordinates, '
-      + 'per-component counts (waters, ligands, amino-acid types), the representations and colour/size '
-      + 'themes drawing the target, and the visible colour after selection or overpaint layers. Answers '
-      + 'come from the live Mol* page, so they include changes a human made by clicking or through the '
-      + 'Mol* panel. Use it instead of parsing the structure file. Read-only: it changes nothing.',
+      + 'per-component counts (waters, ligands, amino-acid types), the current zero-based model '
+      + 'index and trajectory frame count, Mol* secondary structure (helix/sheet/turn/bend/none) '
+      + 'from the loaded structure, the representations and colour/size themes drawing the target, '
+      + 'and the visible colour after selection or overpaint layers. Answers come from the live '
+      + 'Mol* page, so they include changes a human made by clicking or through the Mol* panel. '
+      + 'Use it instead of parsing the structure file or recomputing secondary structure. '
+      + 'Read-only: it changes nothing.',
     inputSchema: {
       target: inspectTargetSchema.optional().describe(
         'What to inspect. Omit for the whole scene. Accepts any selector (including a structureId), '
@@ -1857,31 +1862,6 @@ async function summarizeBcifCounterpart(
   } catch {
     return undefined
   }
-}
-
-/** Adapter-side display classification for coordinate-only small-molecule files. */
-function classifySummaryForDisplay(format: SceneRecord['format'], summary: StructureSummary): StructureSummary {
-  if (summary.chains.length !== 1) return summary
-  const [chain] = summary.chains
-  if (chain === undefined) return summary
-  if (format === 'xyz' && chain.kind === 'polymer') {
-    return {
-      ...summary,
-      chains: [{ ...chain, kind: 'ligand' }],
-      ligands: summary.ligands.length > 0
-        ? summary.ligands
-        : [{ compId: chain.compIds[0] ?? 'XYZ', count: 1 }],
-    }
-  }
-  if (
-    format === 'gro'
-    && chain.kind === 'polymer'
-    && chain.compIds.length > 0
-    && chain.compIds.every(compId => ['WAT', 'HOH', 'H2O'].includes(compId))
-  ) {
-    return { ...summary, chains: [{ ...chain, kind: 'water' }] }
-  }
-  return summary
 }
 
 function formatInterface(label: string, result: InterfaceResult): string {

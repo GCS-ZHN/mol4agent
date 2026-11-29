@@ -104,7 +104,7 @@ export function formatInspectResult(result: InspectResult): string {
         return count > 0 ? `${kind} ${count}` : ''
       })
       .filter(Boolean)
-    lines.push(`secondary structure: ${counts.join(', ')}`)
+    if (counts.length > 0) lines.push(`secondary structure: ${counts.join(', ')}`)
   }
   if (result.selection !== undefined) lines.push(selectionLine('selection', result.selection))
   if (result.focus !== undefined) lines.push(selectionLine('focus', result.focus))

@@ -27,6 +27,8 @@ const SAMPLE_WIDTH = 96
 const MIN_CONTENT_RATIO = 0.005
 /** Per-channel difference that counts as content. */
 const PIXEL_DELTA = 24
+/** Atoms at or below this count are treated as a tiny scene. */
+const TINY_SCENE_ATOMS = 32
 
 /** A rendered PNG plus whether it held more than the background colour. */
 export interface VisibleCapture {
@@ -34,15 +36,24 @@ export interface VisibleCapture {
   readonly visible: boolean
 }
 
+/**
+ * Minimum sampled-pixel fraction for a scene with this many atoms.
+ *
+ * A three-atom water covers less than one sampled pixel in the 96x72 content
+ * probe. Keep the normal protein threshold, but let tiny scenes count any
+ * visible sample instead of rejecting a real render. Exported so the policy is
+ * unit-testable without a browser canvas.
+ */
+export function minimumContentFraction(atomCount: number): number {
+  return atomCount <= TINY_SCENE_ATOMS ? 1 / (SAMPLE_WIDTH * 72) : MIN_CONTENT_RATIO
+}
+
 /** Capture a PNG, waiting for and preferring a visibly rendered scene. */
 export async function captureVisible(viewer: MolViewer, options: CaptureOptions): Promise<VisibleCapture> {
   let last: Uint8Array | undefined
   for (let attempt = 0; attempt < CAPTURE_ATTEMPTS; attempt += 1) {
     await waitForRenderable(viewer)
-    // A three-atom water covers less than one sampled pixel in the 96x72
-    // content probe. Keep the normal protein threshold, but allow tiny scenes
-    // to count any visible sample instead of rejecting a real render.
-    const minimumFraction = viewer.diagnostics().atoms <= 32 ? 1 / (SAMPLE_WIDTH * 72) : MIN_CONTENT_RATIO
+    const minimumFraction = minimumContentFraction(viewer.diagnostics().atoms)
     last = await viewer.capture(options)
     if (await hasVisibleContent(last, minimumFraction)) return { png: last, visible: true }
     await delay(RETRY_MS)

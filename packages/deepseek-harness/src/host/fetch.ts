@@ -11,6 +11,8 @@
 import { mkdir, rename, rm, stat, writeFile } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
 import { readSourceIndexField, type ResolvedSource } from '@gcszhn/mol4agent-core/sources'
+import { summarizeStructure } from '@gcszhn/mol4agent-core/parse'
+import type { StructureSummary } from '@gcszhn/mol4agent-core/protocol'
 import { baseNameOf, formatOfFile, isGzipFile } from '../formats.ts'
 
 /** A source that was downloaded and saved. */
@@ -240,5 +242,40 @@ async function isDirectory(path: string): Promise<boolean> {
     return (await stat(path)).isDirectory()
   } catch {
     return false
+  }
+}
+
+export interface BcifSummaryOptions {
+  readonly source: ResolvedSource
+  readonly maxBytes: number
+  readonly signal: AbortSignal
+  readonly timeoutMs?: number
+  /** Test seam; defaults to the global `fetch`. */
+  readonly fetchImpl?: typeof fetch
+}
+
+/**
+ * BCIF is renderable but not summarizable from its bytes by core. For an RCSB
+ * BCIF download, read the matching mmCIF once so `mol_fetch` can still return a
+ * useful summary; the saved artifact remains the requested BCIF file.
+ */
+export async function summarizeBcifCounterpart(
+  options: BcifSummaryOptions,
+): Promise<StructureSummary | undefined> {
+  if (options.source.sourceDb !== 'rcsb-bcif') return undefined
+  const url = `https://files.rcsb.org/download/${options.source.entryId.toUpperCase()}.cif`
+  try {
+    const fetchImpl = options.fetchImpl ?? fetch
+    const abort = AbortSignal.any([
+      options.signal,
+      AbortSignal.timeout(options.timeoutMs ?? DEFAULT_TIMEOUT_MS),
+    ])
+    const response = await fetchImpl(url, { signal: abort })
+    if (!response.ok) return undefined
+    const bytes = new Uint8Array(await response.arrayBuffer())
+    if (bytes.byteLength > options.maxBytes) return undefined
+    return summarizeStructure({ data: bytes, format: 'mmcif' })
+  } catch {
+    return undefined
   }
 }

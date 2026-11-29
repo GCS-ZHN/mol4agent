@@ -34,9 +34,10 @@
   "single": [
     {
       "tool": "mol_open",
-      "prompt": "我想确认各种结构文件都能正常打开。用 fixtures/formats 里的文件，分别打开 1crn.pdb、1crn.cif、1crn.mmcif、1crn.bcif、aspirin.sdf、water.mol2、water.xyz、water.gro、1crn.pdbqt、1crn.pqr，再试一下 gzip 的 1crn.pdb.gz 和 1crn.cif.gz。每打开一个都看一眼 viewer 是否真的显示出来，确认文件名、格式和结构数量对得上，不要停在空白页或报错。",
+      "prompt": "我想确认各种结构文件都能正常打开。用 fixtures/formats 里的文件，分别打开 1crn.pdb、1crn.cif、1crn.mmcif、1crn.bcif、aspirin.sdf、water.mol2、water.xyz、water.gro、1crn.pdbqt、1crn.pqr，再试一下 gzip 的 1crn.pdb.gz 和 1crn.cif.gz。每打开一个都看一眼 viewer 是否真的显示出来，确认文件名、格式和结构数量对得上，不要停在空白页或报错。BCIF 如果摘要显示 unavailable，就以 viewer 里实际显示的结构为准。",
       "expect": [
-        "PDB、CIF、mmCIF、BCIF 都能打开并显示 1CRN，约 46 个残基",
+        "PDB、CIF、mmCIF 打开后宿主摘要能给出 1CRN 的约 46 个残基",
+        "BCIF 也能打开并显示 1CRN；其残基计数以 viewer 的实时 inspect 结果为准，约 46 个，mol_open 摘要显示 unavailable 不视为失败",
         "SDF 打开 aspirin 小分子，MOL2/XYZ/GRO 打开 water 样例",
         "PDBQT 和 PQR 也能打开 1CRN",
         "gzip 的 pdb/cif 与未压缩版本一样正常打开",

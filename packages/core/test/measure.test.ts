@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import type { InspectResult } from '@gcszhn/mol4agent-core/protocol'
+import type { InspectResult } from '../src/protocol.ts'
 import { centerOf, measurementUnit, measurementValue } from '../src/measure.ts'
 
 function result(x: number, y: number, z: number): InspectResult {
@@ -64,4 +64,6 @@ test('missing residue rows produce no numeric value', () => {
   }
   assert.equal(centerOf(empty), undefined)
   assert.equal(measurementValue('distance', []), undefined)
+  assert.equal(measurementValue('angle', []), undefined)
+  assert.equal(measurementValue('dihedral', []), undefined)
 })

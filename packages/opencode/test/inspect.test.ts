@@ -224,6 +224,8 @@ test('model hub resolves a waiting switch and validates payloads', async () => {
   assert.deepEqual(modelAnswerOf({ ok: true, model: 1, modelCount: 2 }), { ok: true, model: 1, modelCount: 2 })
   assert.equal(modelAnswerOf({ ok: true, model: 1 }), undefined)
   assert.equal(modelAnswerOf({ ok: true, model: 0.5, modelCount: 2 }), undefined)
+  assert.equal(modelAnswerOf({ ok: true, model: -1, modelCount: 2 }), undefined)
+  assert.equal(modelAnswerOf({ ok: true, model: 1, modelCount: 0 }), undefined)
   assert.deepEqual(modelAnswerOf({ ok: false, message: 'model index 10 is out of range' }), {
     ok: false,
     message: 'model index 10 is out of range',
@@ -236,6 +238,8 @@ test('model hub resolves a waiting switch and validates payloads', async () => {
 
   assert.deepEqual(modelPositionOfData({ model: 4, modelCount: 10 }), { model: 4, modelCount: 10 })
   assert.equal(modelPositionOfData({ model: 4 }), undefined)
+  assert.equal(modelPositionOfData({ model: -1, modelCount: 10 }), undefined)
+  assert.equal(modelPositionOfData({ model: 4, modelCount: 0 }), undefined)
 })
 
 

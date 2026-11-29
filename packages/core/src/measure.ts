@@ -1,14 +1,15 @@
 /**
- * Numeric measurement values for `mol_measure`.
+ * Geometry helpers for `mol_measure`.
  *
  * Mol* draws the authoritative measurement, but its command result only says
- * the measurement was added. This adapter computes a small, model-facing value
+ * the measurement was added. The adapters report a small, model-facing value
  * from the residue centres returned by the same live viewer, so the tool can
- * report a distance/angle instead of only "added".
+ * return a distance/angle instead of only "added". The maths is harness-neutral
+ * and lives here so every adapter uses the same implementation.
  *
- * @module @gcszhn/mol4agent-deepseekharness/host/measure
+ * @module @gcszhn/mol4agent-core/measure
  */
-import type { InspectResult } from '@gcszhn/mol4agent-core/protocol'
+import type { InspectResult } from './protocol.ts'
 
 export interface Point {
   readonly x: number

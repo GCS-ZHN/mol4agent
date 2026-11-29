@@ -32,6 +32,8 @@ import {
 } from '@gcszhn/mol4agent-core/protocol'
 import { SOURCE_DATABASES, resolveSource, type ResolvedSource } from '@gcszhn/mol4agent-core/sources'
 import { summarizeStructure } from '@gcszhn/mol4agent-core/parse'
+import { centerOf, measurementUnit, measurementValue, type Point } from '@gcszhn/mol4agent-core/measure'
+import { classifySummaryForDisplay } from '@gcszhn/mol4agent-core/summary'
 import { baseNameOf, isMolxFile } from '../formats.ts'
 import { canonicalTabPath } from '../tab-path.ts'
 import { normalizeSelector } from '../selector.ts'
@@ -40,9 +42,13 @@ import type { AlignHub } from './align.ts'
 import type { ModelHub } from './model.ts'
 import type { TmScoreHub } from './tm-score.ts'
 import { captureFileName, type CaptureHub } from './capture.ts'
-import { downloadMoleculeSource, FetchTargetError, resolveFetchTarget } from './fetch.ts'
+import {
+  downloadMoleculeSource,
+  FetchTargetError,
+  resolveFetchTarget,
+  summarizeBcifCounterpart,
+} from './fetch.ts'
 import { formatInspectResult } from './format-inspect.ts'
-import { centerOf, measurementUnit, measurementValue, type Point } from './measure.ts'
 import type { InspectHub } from './inspect.ts'
 import { findInterfaceResidues, type InterfaceResult } from './interface.ts'
 import { resolveMoleculeFile, type ResolvedMoleculeFile } from './paths.ts'
@@ -221,7 +227,13 @@ export function registerTools(ctx: Context, options: MolToolOptions): void {
         bytes: download.bytes,
       }
       const tabPath = canonicalTabPath(targetPath)
-      const summaryOverride = await summarizeBcifCounterpart(source, options, exec.signal)
+      const summaryOverride = await summarizeBcifCounterpart({
+        source,
+        maxBytes: options.maxFileBytes,
+        signal: exec.signal,
+        timeoutMs: options.fetchTimeoutMs,
+        ...(options.fetchImpl === undefined ? {} : { fetchImpl: options.fetchImpl }),
+      })
       return `Downloaded ${source.description} from ${download.url}\n`
         + `saved: ${tabPath} (${download.bytes.byteLength} bytes)\n\n`
         + describeFile(file, summaryOverride)
@@ -578,7 +590,8 @@ export function registerTools(ctx: Context, options: MolToolOptions): void {
   ctx.tools.register(defineTool({
     name: 'mol_model',
     description: 'Switch the displayed model/frame of one loaded multi-model structure. '
-      + 'Model indexes are zero-based; switching keeps the representation, colours, camera, and the rest of the tab intact. '
+      + 'Model indexes are zero-based; switching keeps the representation, colours, camera, measurements, '
+      + 'secondary structure, and the rest of the tab intact. '
       + 'Use mol_inspect after switching to read the current model coordinates and styles.',
     parameters: {
       tab: { type: 'string', description: TAB_HELP },
@@ -604,9 +617,12 @@ export function registerTools(ctx: Context, options: MolToolOptions): void {
       try {
         delivery = await options.modelHub.wait(agent.id, String(exec.callId), options.modelTimeoutMs, exec.signal)
       } catch (reason) {
-        throw new ToolArgsError([reason instanceof Error ? reason.message : String(reason)])
+        // A timeout or cancellation is an environment/rendezvous failure, not a
+        // bad argument: keep it out of ToolArgsError so callers do not retry
+        // with different arguments.
+        throw reason instanceof Error ? reason : new Error(String(reason))
       }
-      if (!delivery.ok) throw new ToolArgsError([delivery.error])
+      if (!delivery.ok) throw new Error(delivery.error)
       return `Switched ${structureId} to model index ${delivery.model} `
         + `(${delivery.model + 1} / ${delivery.modelCount}, zero-based index ${delivery.model}). `
         + 'Use mol_inspect to read the current coordinates and styles.'
@@ -750,10 +766,12 @@ export function registerTools(ctx: Context, options: MolToolOptions): void {
   ctx.tools.register(defineTool({
     name: 'mol_inspect',
     description: 'Read what the molecular viewer currently shows: residue/atom identity, coordinates, '
-      + 'per-component counts (waters, ligands, amino-acid types), and how the target is drawn '
-      + '(representation type, colour theme, size theme, resolved colour). '
-      + 'Answers come from the live Mol* page, so they include changes a human made by clicking or '
-      + 'through the Mol* panel. Use it instead of parsing the structure file. Read-only: it changes nothing.',
+      + 'per-component counts (waters, ligands, amino-acid types), the current zero-based model '
+      + 'index and trajectory frame count, Mol* secondary structure (helix/sheet/turn/bend/none) '
+      + 'from the loaded structure, and how the target is drawn (representation type, colour theme, '
+      + 'size theme, resolved colour). Answers come from the live Mol* page, so they include changes '
+      + 'a human made by clicking or through the Mol* panel. Use it instead of parsing the structure '
+      + 'file or recomputing secondary structure. Read-only: it changes nothing.',
     parameters: {
       tab: { type: 'string', description: TAB_HELP },
       target: {
@@ -1052,56 +1070,6 @@ function describeFile(file: ResolvedMoleculeFile, summaryOverride?: StructureSum
     `ligands: ${ligands}`,
     '</structure>',
   ].join('\n')
-}
-
-/**
- * BCIF is renderable but not summarizable from its bytes by core. For an RCSB
- * BCIF download, read the matching mmCIF once so `mol_fetch` can still return a
- * useful summary; the saved artifact remains the requested BCIF file.
- */
-async function summarizeBcifCounterpart(
-  source: ResolvedSource,
-  options: MolToolOptions,
-  signal: AbortSignal,
-): Promise<StructureSummary | undefined> {
-  if (source.sourceDb !== 'rcsb-bcif') return undefined
-  const url = `https://files.rcsb.org/download/${source.entryId.toUpperCase()}.cif`
-  try {
-    const fetchImpl = options.fetchImpl ?? fetch
-    const abort = AbortSignal.any([signal, AbortSignal.timeout(options.fetchTimeoutMs)])
-    const response = await fetchImpl(url, { signal: abort })
-    if (!response.ok) return undefined
-    const bytes = new Uint8Array(await response.arrayBuffer())
-    if (bytes.byteLength > options.maxFileBytes) return undefined
-    return summarizeStructure({ data: bytes, format: 'mmcif' })
-  } catch {
-    return undefined
-  }
-}
-
-/** Adapter-side display classification for coordinate-only small-molecule files. */
-function classifySummaryForDisplay(format: ResolvedMoleculeFile['format'], summary: StructureSummary): StructureSummary {
-  if (summary.chains.length !== 1) return summary
-  const [chain] = summary.chains
-  if (chain === undefined) return summary
-  if (format === 'xyz' && chain.kind === 'polymer') {
-    return {
-      ...summary,
-      chains: [{ ...chain, kind: 'ligand' }],
-      ligands: summary.ligands.length > 0
-        ? summary.ligands
-        : [{ compId: chain.compIds[0] ?? 'XYZ', count: 1 }],
-    }
-  }
-  if (
-    format === 'gro'
-    && chain.kind === 'polymer'
-    && chain.compIds.length > 0
-    && chain.compIds.every(compId => ['WAT', 'HOH', 'H2O'].includes(compId))
-  ) {
-    return { ...summary, chains: [{ ...chain, kind: 'water' }] }
-  }
-  return summary
 }
 
 function escapeAttribute(value: string): string {

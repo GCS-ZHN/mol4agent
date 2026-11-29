@@ -19,6 +19,7 @@ import {
   type StructureSummary,
 } from '@gcszhn/mol4agent-core/protocol'
 import { summarizeStructure } from '@gcszhn/mol4agent-core/parse'
+import { classifySummaryForDisplay } from '@gcszhn/mol4agent-core/summary'
 import type { InterfaceResult } from './interface.ts'
 import type { ResolvedMoleculeFile } from './paths.ts'
 import { normalizeSelector } from './selector.ts'
@@ -243,31 +244,6 @@ export function describeFile(file: ResolvedMoleculeFile, summaryOverride?: Struc
     `ligands: ${ligands}`,
     '</structure>',
   ].join('\n')
-}
-
-/** Adapter-side display classification for coordinate-only small-molecule files. */
-export function classifySummaryForDisplay(format: MolFormat, summary: StructureSummary): StructureSummary {
-  if (summary.chains.length !== 1) return summary
-  const [chain] = summary.chains
-  if (chain === undefined) return summary
-  if (format === 'xyz' && chain.kind === 'polymer') {
-    return {
-      ...summary,
-      chains: [{ ...chain, kind: 'ligand' }],
-      ligands: summary.ligands.length > 0
-        ? summary.ligands
-        : [{ compId: chain.compIds[0] ?? 'XYZ', count: 1 }],
-    }
-  }
-  if (
-    format === 'gro'
-    && chain.kind === 'polymer'
-    && chain.compIds.length > 0
-    && chain.compIds.every(compId => ['WAT', 'HOH', 'H2O'].includes(compId))
-  ) {
-    return { ...summary, chains: [{ ...chain, kind: 'water' }] }
-  }
-  return summary
 }
 
 export function summarizeSafely(bytes: Uint8Array, format: MolFormat): StructureSummary | undefined {

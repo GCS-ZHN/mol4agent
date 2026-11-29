@@ -87,8 +87,10 @@ export function modelAnswerOf(value: unknown): ModelAnswer | undefined {
     if (
       typeof candidate.model !== 'number'
       || !Number.isInteger(candidate.model)
+      || candidate.model < 0
       || typeof candidate.modelCount !== 'number'
       || !Number.isInteger(candidate.modelCount)
+      || candidate.modelCount < 1
     ) return undefined
     return { ok: true, model: candidate.model, modelCount: candidate.modelCount }
   }
@@ -110,8 +112,10 @@ export function modelPositionOfData(value: unknown): ModelPosition | undefined {
   if (
     typeof candidate.model !== 'number'
     || !Number.isInteger(candidate.model)
+    || candidate.model < 0
     || typeof candidate.modelCount !== 'number'
     || !Number.isInteger(candidate.modelCount)
+    || candidate.modelCount < 1
   ) return undefined
   return { model: candidate.model, modelCount: candidate.modelCount }
 }

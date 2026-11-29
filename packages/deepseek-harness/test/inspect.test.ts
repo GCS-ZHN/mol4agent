@@ -244,3 +244,11 @@ test('formatter reports secondary structure counts and residue labels', () => {
   assert.match(text, /secondary structure: helix 1, sheet 2/u)
   assert.match(text, /A2 VAL \(polymer, sheet\)/u)
 })
+
+test('formatter omits an empty secondary-structure summary', () => {
+  const text = formatInspectResult({
+    ...result,
+    secondaryStructureCounts: { helix: 0, sheet: 0, turn: 0, bend: 0, none: 0, other: 0 },
+  })
+  assert.doesNotMatch(text, /secondary structure:/u)
+})
