@@ -25,6 +25,8 @@ import {
 const CRN = new Uint8Array(readFileSync(new URL('../../../fixtures/1crn.pdb', import.meta.url)))
 const CRN_PATH = fileURLToPath(new URL('../../../fixtures/1crn.pdb', import.meta.url))
 const ASPIRIN = new Uint8Array(readFileSync(new URL('../../../fixtures/aspirin.sdf', import.meta.url)))
+const WATER_XYZ = new Uint8Array(readFileSync(new URL('../../../fixtures/formats/water.xyz', import.meta.url)))
+const WATER_GRO = new Uint8Array(readFileSync(new URL('../../../fixtures/formats/water.gro', import.meta.url)))
 
 test('styleOf defaults to cartoon / chain-id', () => {
   assert.deepEqual(styleOf({}), { type: 'cartoon', color: 'chain-id' })
@@ -157,6 +159,31 @@ test('describeFile lists ligands for a small molecule', () => {
   const text = describeFile({ absolutePath: '/x/aspirin.sdf', format: 'sdf', label: 'aspirin.sdf', bytes: ASPIRIN })
   assert.match(text, /atoms: 21, residues: 1, models: 1/u)
   assert.match(text, /ligands: 2244 x1/u)
+})
+
+test('describeFile classifies coordinate-only XYZ as a small molecule', () => {
+  const text = describeFile({
+    absolutePath: '/x/water.xyz',
+    format: 'xyz',
+    label: 'water.xyz',
+    bytes: WATER_XYZ,
+  })
+  assert.match(text, /atoms: 3, residues: 1, models: 1/u)
+  assert.match(text, /- _: ligand, 1 residues, 3 atoms/u)
+  assert.match(text, /ligands: XYZ x1/u)
+  assert.doesNotMatch(text, /polymer/u)
+})
+
+test('describeFile classifies a water GRO sample as water', () => {
+  const text = describeFile({
+    absolutePath: '/x/water.gro',
+    format: 'gro',
+    label: 'water.gro',
+    bytes: WATER_GRO,
+  })
+  assert.match(text, /atoms: 3, residues: 1, models: 1/u)
+  assert.match(text, /- _: water, 1 residues, 3 atoms/u)
+  assert.doesNotMatch(text, /polymer/u)
 })
 
 test('describeFile still describes an unparseable file', () => {

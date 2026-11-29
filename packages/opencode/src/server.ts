@@ -36,6 +36,7 @@ import { formatInspectResult } from './format-inspect.ts'
 import { baseNameOf } from './formats.ts'
 import { findInterfaceResidues } from './interface.ts'
 import { InspectHub, TmScoreHub, inspectAnswerOf, tmScoreAnswerOf } from './inspect.ts'
+import { centerOf, measurementUnit, measurementValue, type Point } from './measure.ts'
 import { ModelHub, modelAnswerOf } from './model.ts'
 import { resolveMoleculeFile, type ResolvedMoleculeFile } from './paths.ts'
 import { Mol4Agent } from './rpc.ts'
@@ -79,6 +80,7 @@ const DEFAULT_CAPTURE_WIDTH = 1024
 const DEFAULT_CAPTURE_HEIGHT = 768
 const CAPTURE_TIMEOUT_MS = readPositiveInt('MOL4AGENT_CAPTURE_TIMEOUT_MS', 45_000)
 const INSPECT_TIMEOUT_MS = readPositiveInt('MOL4AGENT_INSPECT_TIMEOUT_MS', 20_000)
+const MEASURE_TIMEOUT_MS = readPositiveInt('MOL4AGENT_MEASURE_TIMEOUT_MS', 20_000)
 const ALIGN_TIMEOUT_MS = readPositiveInt('MOL4AGENT_ALIGN_TIMEOUT_MS', 45_000)
 const MODEL_TIMEOUT_MS = readPositiveInt('MOL4AGENT_MODEL_TIMEOUT_MS', 15_000)
 const TM_SCORE_TIMEOUT_MS = readPositiveInt('MOL4AGENT_TMSCORE_TIMEOUT_MS', 30_000)
@@ -472,6 +474,50 @@ export default Plugin.define({
       })
     }
 
+    /**
+     * Resolve a numeric measurement from the live viewer.
+     *
+     * The command itself is already appended; an inspection failure only omits
+     * the optional number, it never removes the measurement from the scene.
+     */
+    const measureValue = async (
+      sessionID: string,
+      scene: SceneSnapshot,
+      targets: readonly StructureSelector[],
+      kind: 'distance' | 'angle' | 'dihedral',
+      signal: AbortSignal,
+    ): Promise<number | undefined> => {
+      try {
+        const pending = targets.map(target => inspections.enqueue({
+          sessionID,
+          scene,
+          request: { target, detail: 'residues' },
+        }))
+        for (const request of pending) {
+          emitInspect({
+            sessionID,
+            inspectId: request.queryId,
+            sceneId: scene.sceneId,
+            path: scene.path,
+            label: scene.label,
+            request: request.request,
+          })
+        }
+        const answers = await Promise.all(pending.map(request =>
+          inspections.wait(request.queryId, MEASURE_TIMEOUT_MS, signal)))
+        const centers: Point[] = []
+        for (const answer of answers) {
+          if (!answer.ok) return undefined
+          const center = centerOf(answer.result)
+          if (center === undefined) return undefined
+          centers.push(center)
+        }
+        return measurementValue(kind, centers)
+      } catch {
+        return undefined
+      }
+    }
+
     // ---- Tools --------------------------------------------------------------
 
     await ctx.tool.transform((editor) => {
@@ -479,8 +525,9 @@ export default Plugin.define({
         name: 'mol_info',
         description:
           'Summarize a molecular structure file (PDB, mmCIF, SDF, MOL2, XYZ, GRO, ...) without opening '
-          + 'the viewer. Returns chains, residue/atom counts, and ligands. Use it before choosing chains '
-          + 'or residues; never read a whole structure file as plain text.',
+          + 'the viewer. Returns chains, residue/atom counts, and ligands. Coordinate-only XYZ and water '
+          + 'GRO files are reported as a small molecule/water rather than a polymer. Use it before '
+          + 'choosing chains or residues; never read a whole structure file as plain text.',
         input: {
           type: 'object',
           properties: { path: { type: 'string', minLength: 1 } },
@@ -614,7 +661,8 @@ export default Plugin.define({
           'Download a molecular structure from an online database and save it to a path. Use it when '
           + 'the user names a database entry instead of a local file: PDB ids (1crn), AlphaFold UniProt '
           + 'accessions (P00533), PubChem CIDs or names (2244, aspirin), or ChEMBL ids (CHEMBL25). '
-          + 'Returns the saved path and a structure summary; use mol_open with that path to display it.',
+          + 'Returns the saved path and a structure summary; for RCSB BCIF it reads the matching mmCIF '
+          + 'once to fill the summary while saving the BCIF file. Use mol_open with that path to display it.',
         input: {
           type: 'object',
           properties: {
@@ -670,11 +718,12 @@ export default Plugin.define({
             label: baseNameOf(targetPath),
             bytes: download.bytes,
           }
+          const summaryOverride = await summarizeBcifCounterpart(source, context.signal)
           return {
             content:
               `Downloaded ${source.description} from ${download.url}\n`
               + `saved: ${targetPath} (${download.bytes.byteLength} bytes)\n\n`
-              + describeFile(file)
+              + describeFile(file, summaryOverride)
               + `\n\nUse mol_open with path "${targetPath}" to display it.`,
           }
         },
@@ -1267,8 +1316,8 @@ export default Plugin.define({
         name: 'mol_measure',
         description:
           'Add a distance (exactly 2 targets), angle (exactly 3 targets), or dihedral (exactly 4 targets) '
-          + 'measurement between atomic selections in an open viewer. Pass `tab` to target a specific open '
-          + 'structure; defaults to the active one.',
+          + 'measurement between atomic selections in an open viewer and report the numeric value from the '
+          + 'live residue centres. Pass `tab` to target a specific open structure; defaults to the active one.',
         input: {
           type: 'object',
           properties: {
@@ -1294,9 +1343,13 @@ export default Plugin.define({
             }
           }
           for (const target of targets) validateTarget(scene, target)
-          store.push(context.sessionID, tab ?? null, { op: 'measure', kind: args.kind, targets })
+          const next = store.push(context.sessionID, tab ?? null, { op: 'measure', kind: args.kind, targets })
           emitScene(context.sessionID)
-          return { content: `Added a ${args.kind} measurement.` }
+          const value = await measureValue(context.sessionID, next ?? scene, targets, args.kind, context.signal)
+          const numeric = value === undefined
+            ? ''
+            : `: ${value.toFixed(2)} ${measurementUnit(args.kind)} (residue centres)`
+          return { content: `Added a ${args.kind} measurement${numeric}.` }
         },
       })
 
@@ -1357,6 +1410,26 @@ export default Plugin.define({
     return () => {}
   },
 })
+
+/**
+ * BCIF is renderable but not summarizable from its bytes by core. For an RCSB
+ * BCIF download, read the matching mmCIF once so `mol_fetch` can still return a
+ * useful summary; the saved artifact remains the requested BCIF file.
+ */
+async function summarizeBcifCounterpart(source: ResolvedSource, signal: AbortSignal) {
+  if (source.sourceDb !== 'rcsb-bcif') return undefined
+  const url = `https://files.rcsb.org/download/${source.entryId.toUpperCase()}.cif`
+  try {
+    const abort = AbortSignal.any([signal, AbortSignal.timeout(FETCH_TIMEOUT_MS)])
+    const response = await fetch(url, { signal: abort })
+    if (!response.ok) return undefined
+    const bytes = new Uint8Array(await response.arrayBuffer())
+    if (bytes.byteLength > MAX_FILE_BYTES) return undefined
+    return summarizeSafely(bytes, 'mmcif')
+  } catch {
+    return undefined
+  }
+}
 
 async function saveCapture(root: string, captureId: string, png: Uint8Array): Promise<string> {
   const directory = join(root, '.mol4agent', 'captures')

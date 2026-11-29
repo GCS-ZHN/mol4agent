@@ -134,10 +134,10 @@ session is tool-only.
 
 | Tool | Behavior |
 |---|---|
-| `mol_info` | Summarize chains, residues, atoms, ligands. Does not open a viewer. |
+| `mol_info` | Summarize chains, residues, atoms, ligands. Coordinate-only XYZ and water GRO files are reported as a small molecule/water rather than a polymer. Does not open a viewer. |
 | `mol_inspect` | Read the live viewer: totals, per-component counts, the current zero-based `model`/`modelCount`, Mol* `secondaryStructureCounts` and per-residue `secondaryStructure`, residue rows, or per-atom rows with coordinates; representations with base/visible colours; selection/focus groups and overlays. `target` accepts any selector (optionally with `structureId`, including `{"kind":"secondary-structure","value":"sheet"}`) or `{"kind":"selection"}` / `{"kind":"focus"}`; `detail` is `summary` (default), `residues`, or `atoms`; `limit` caps residue rows (default 200) without truncating totals or counts. Blocks until the panel answers. |
 | `mol_interface` | Find interface residues between two chain groups (PDB-like ATOM files). |
-| `mol_fetch` | Download a database entry (`entry_id`, `target_path`, `source_db?`) and save it on the session's server. |
+| `mol_fetch` | Download a database entry (`entry_id`, `target_path`, `source_db?`) and save it on the session's server. RCSB BCIF also reads the matching mmCIF once to fill the returned summary while saving the BCIF file. |
 | `mol_open` | Open a structure or a native `.molx` session in the side panel and make it the active scene. A `.molx` always gets its own tab and is restored with Mol*'s native importer; structure tabs use primary id `structure`. For a multi-model structure, `model` chooses the initial zero-based frame (default 0). |
 | `mol_add_structure` | Add another structure to the active tab with a stable `id` (default `structure-N`), optional style and focus. |
 | `mol_model` | Switch one loaded structure (`structureId`, default `structure`) to a zero-based `model` frame. Keeps representations, colours, camera, measurements, and SS overlays; blocks until the viewer reports `model`/`modelCount`. |
@@ -148,7 +148,7 @@ session is tool-only.
 | `mol_style` | Change representation/color; replaces current representations by default, or overlays with `replace: false`. `target` narrows coverage. `colorParams.value` applies to `uniform` (CSS name, hex, or integer). |
 | `mol_select` | Select/highlight (and optionally focus) a selection. |
 | `mol_focus` | Focus a selection or the whole structure. |
-| `mol_measure` | Add a distance (2), angle (3), or dihedral (4) measurement. |
+| `mol_measure` | Add a distance (2), angle (3), or dihedral (4) measurement and report a numeric value from the live residue centres. |
 | `mol_capture` | Render the viewport to PNG and save under `.mol4agent/captures/`. |
 | `mol_export_session` | Serialize the active tab with Mol*'s native `.molx` serializer and save the file. Defaults to `.mol4agent/sessions/session-<timestamp>.molx`. Reopen it with `mol_open`. |
 
@@ -410,7 +410,8 @@ pnpm --filter @gcszhn/mol4agent-opencode build
   active structure's tab is not in the strip, use the **Molecular viewer** menu
   item to reveal it.
 - `mol_interface` parses PDB-like ATOM records only; `mol_info` cannot summarize
-  BCIF from raw bytes yet.
+  BCIF from raw bytes yet. `mol_fetch` fills its BCIF return summary from the
+  matching RCSB mmCIF.
 - `mol_fetch` needs outbound HTTPS on the **server that owns the session** — a
   remote server downloads and stores the file itself, not the desktop machine.
   Downloads are capped at 64 MiB and time out after 30 s; a failed fetch does

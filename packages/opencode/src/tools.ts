@@ -217,14 +217,15 @@ export function formatModelSwitch(structureId: string, model: number, modelCount
 }
 
 /** Human-readable summary of a resolved file (never dumps the raw structure). */
-export function describeFile(file: ResolvedMoleculeFile): string {
+export function describeFile(file: ResolvedMoleculeFile, summaryOverride?: StructureSummary): string {
   const head = `<structure path="${escapeAttribute(file.absolutePath)}" format="${file.format}" bytes="${file.bytes.byteLength}">`
   let summary: StructureSummary
   try {
-    summary = summarizeStructure({ data: file.bytes, format: file.format, label: file.label })
+    summary = summaryOverride ?? summarizeStructure({ data: file.bytes, format: file.format, label: file.label })
   } catch {
     return `${head}\n(summary unavailable for this format; the viewer can still render it)\n</structure>`
   }
+  summary = classifySummaryForDisplay(file.format, summary)
   const chains = summary.chains.length === 0
     ? '(none)'
     : summary.chains
@@ -242,6 +243,31 @@ export function describeFile(file: ResolvedMoleculeFile): string {
     `ligands: ${ligands}`,
     '</structure>',
   ].join('\n')
+}
+
+/** Adapter-side display classification for coordinate-only small-molecule files. */
+export function classifySummaryForDisplay(format: MolFormat, summary: StructureSummary): StructureSummary {
+  if (summary.chains.length !== 1) return summary
+  const [chain] = summary.chains
+  if (chain === undefined) return summary
+  if (format === 'xyz' && chain.kind === 'polymer') {
+    return {
+      ...summary,
+      chains: [{ ...chain, kind: 'ligand' }],
+      ligands: summary.ligands.length > 0
+        ? summary.ligands
+        : [{ compId: chain.compIds[0] ?? 'XYZ', count: 1 }],
+    }
+  }
+  if (
+    format === 'gro'
+    && chain.kind === 'polymer'
+    && chain.compIds.length > 0
+    && chain.compIds.every(compId => ['WAT', 'HOH', 'H2O'].includes(compId))
+  ) {
+    return { ...summary, chains: [{ ...chain, kind: 'water' }] }
+  }
+  return summary
 }
 
 export function summarizeSafely(bytes: Uint8Array, format: MolFormat): StructureSummary | undefined {

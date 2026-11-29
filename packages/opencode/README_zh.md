@@ -105,10 +105,10 @@ Mol* 面板依赖**桌面端的本地 GUI 插件宿主**。`opencode serve` 提�
 
 | 工具 | 行为 |
 |---|---|
-| `mol_info` | 摘要链、残基、原子、配体；不打开 viewer |
+| `mol_info` | 摘要链、残基、原子、配体；纯坐标 XYZ 和水分子 GRO 显示为小分子/水而非 polymer；不打开 viewer |
 | `mol_inspect` | 读取实时 viewer：总数、按 component 计数、当前零基 `model`/`modelCount`、Mol* `secondaryStructureCounts` 与逐残基 `secondaryStructure`、残基行或带坐标的原子行；表示的 base/visible 颜色；selection/focus 分组与 overlay。`target` 接受任意 selector（可带 `structureId`，含 `{"kind":"secondary-structure","value":"sheet"}`）或 `{"kind":"selection"}` / `{"kind":"focus"}`；`detail` 为 `summary`（默认）/`residues`/`atoms`；`limit` 限制残基行数（默认 200），但不会截断总数与计数 |
 | `mol_interface` | 寻找两组链之间的界面残基（PDB 类 ATOM 文件） |
-| `mol_fetch` | 下载数据库条目（`entry_id`、`target_path`、`source_db?`）并保存到会话所属 server |
+| `mol_fetch` | 下载数据库条目（`entry_id`、`target_path`、`source_db?`）并保存到会话所属 server；RCSB BCIF 会额外读取对应 mmCIF 生成摘要，仍保存 BCIF 文件 |
 | `mol_open` | 在侧边栏打开结构或 Mol* 原生 `.molx` 会话并设为活动场景。`.molx` 总会得到独立标签并用 Mol* 原生导入器恢复；结构标签的主结构 id 为 `structure`。多 model 结构可用 `model` 指定初始零基帧（默认 0）。 |
 | `mol_add_structure` | 在活动标签追加结构，指定稳定 `id`（默认 `structure-N`）、可选样式与聚焦 |
 | `mol_model` | 把已加载结构（`structureId`，默认 `structure`）切到零基 `model` 帧；保留表示、颜色、相机、测量与二级结构 overlay，并等待 viewer 返回 `model`/`modelCount` |
@@ -119,7 +119,7 @@ Mol* 面板依赖**桌面端的本地 GUI 插件宿主**。`opencode serve` 提�
 | `mol_style` | 修改表示/颜色；默认替换当前表示，传 `replace: false` 时叠加。`target` 只限定覆盖范围。`colorParams.value` 只对 `uniform` 生效（CSS 名称、十六进制或整数） |
 | `mol_select` | 选择/高亮（可同时聚焦）某个选区 |
 | `mol_focus` | 聚焦某个选区或整个结构 |
-| `mol_measure` | 添加距离(2)/角度(3)/二面角(4)测量 |
+| `mol_measure` | 添加距离(2)/角度(3)/二面角(4)测量，并基于实时残基中心返回数值 |
 | `mol_capture` | 把视口渲染成 PNG 保存到 `.mol4agent/captures/` |
 | `mol_export_session` | 用 Mol* 原生 `.molx` 序列化活跃标签并保存。默认 `.mol4agent/sessions/session-<timestamp>.molx`；用 `mol_open` 重新打开。 |
 
@@ -330,7 +330,8 @@ pnpm --filter @gcszhn/mol4agent-opencode build
   以便新挂载的 viewer 回放 `remove-structure`；标签淘汰时才释放数据。
 - GUI 首次挂载时，面板只列出当前 session 已存储的标签；若活动结构的标签不在
   标签栏里，用 **Molecular viewer** 菜单项重新显示。
-- `mol_interface` 只解析 PDB 类 ATOM 记录；`mol_info` 尚不能从原始字节摘要 BCIF。
+- `mol_interface` 只解析 PDB 类 ATOM 记录；`mol_info` 尚不能从原始字节摘要 BCIF；
+  `mol_fetch` 会用对应的 RCSB mmCIF 填充 BCIF 的返回摘要。
 - `mol_fetch` 需要**会话所属 server** 能访问外网 HTTPS——远程 server 会自己在
   远端下载并保存文件，而不是下载到桌面机。下载上限 64 MiB、30 秒超时；失败的
   抓取不会留下半个文件。PubChem 按 3D SDF（`record_type=3d`）请求，没有 3D 构象
