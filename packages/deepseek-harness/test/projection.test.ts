@@ -64,6 +64,13 @@ test('keeps independent scenes and commands per tab', () => {
   }, 'measure-a'))
   assert.equal(state.tabs[key('a.pdb')]?.commands.length, 3)
   assert.equal(state.tabs[key('b.pdb')]?.commands.length, 1)
+  assert.deepEqual(Object.keys(state.inspecting).sort(), [
+    'measure-a:measure:0',
+    'measure-a:measure:1',
+  ])
+  assert.deepEqual(state.inspecting['measure-a:measure:0']?.target, { kind: 'residue', chain: 'A', index: 33 })
+  state = definition.apply(state, result('measure-a'))
+  assert.equal(Object.keys(state.inspecting).length, 0)
 })
 
 test('a tab argument in either separator spelling hits the same tab', () => {

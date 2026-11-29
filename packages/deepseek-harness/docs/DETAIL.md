@@ -48,7 +48,7 @@ reattaches it, so camera, representations, and panel state survive a switch
 | `mol_style` | Replaces the representation/theme by default, or overlays one with `replace: false`; `target` narrows coverage |
 | `mol_select` | Selects or highlights a chain/residue/ligand/water/ion |
 | `mol_focus` | Moves the camera to a selection (or the whole structure) |
-| `mol_measure` | Adds a distance, angle, or dihedral between selections |
+| `mol_measure` | Adds a distance, angle, or dihedral between selections and reports the numeric residue-centre value when available |
 | `mol_capture` | Returns a PNG of the target tab viewport in the tool result |
 | `mol_export_session` | Saves the target tab as a native Mol* `.molx` session file |
 

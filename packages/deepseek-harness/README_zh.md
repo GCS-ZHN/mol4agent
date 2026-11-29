@@ -90,7 +90,7 @@ session、projection、UI。`@gcszhn/mol4agent-core` 只接收字节 + 显式 fo
 | `mol_style` | `tab?`、`type?`、`color?`、`target?`、`replace?`、`colorParams?` | 给指定 tab（默认活动 tab）追加 `represent`。`replace` 默认 `true`：先清空当前表示再绘制（带 `structureId` 的 target 只清空该结构）；传 `replace: false` 保留已有表示并叠加。`target` 只限定新表示的覆盖范围，不隐含替换或叠加。`colorParams.value` 只对 `uniform` 生效，可传 CSS 名称（`"red"`）、十六进制（`"#ff0000"`）或整数（`16711680`）；非法颜色会被拒绝，结果会回显解析后的十六进制。 |
 | `mol_select` | `tab?`、`target`、`mode?`、`focus?` | 追加 `select`；`mode` 为 `select` 或 `highlight`。 |
 | `mol_focus` | `tab?`、`target?` | 追加 `focus`；不传 target 聚焦整个结构。 |
-| `mol_measure` | `tab?`、`kind`、`targets` | 追加 `measure`；距离 2 个目标，角度 3 个，二面角 4 个。 |
+| `mol_measure` | `tab?`、`kind`、`targets` | 追加 `measure`；距离 2 个目标，角度 3 个，二面角 4 个。可用时同时返回基于 live residue 中心的数值。 |
 | `mol_capture` | `tab?`、`width?`、`height?`、`transparent?` | 阻塞等待目标 tab 回传 PNG（默认 1024×768）；当前模型支持图片时把图片作为附件返回，并在可用时给出 `savedPath`。 |
 | `mol_export_session` | `tab?`、`path?` | 用 Mol* 原生 `.molx` 序列化目标 tab 并把文件写入工作区。会话包含已加载的结构数据（含本地文件）、多结构、样式、镜头、测量、标签与选择。默认 `.mol4agent/sessions/session-<timestamp>.molx`；目录或无后缀路径会补 `.molx`。 |
 

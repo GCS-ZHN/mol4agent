@@ -42,6 +42,7 @@ import type { TmScoreHub } from './tm-score.ts'
 import { captureFileName, type CaptureHub } from './capture.ts'
 import { downloadMoleculeSource, FetchTargetError, resolveFetchTarget } from './fetch.ts'
 import { formatInspectResult } from './format-inspect.ts'
+import { centerOf, measurementUnit, measurementValue, type Point } from './measure.ts'
 import type { InspectHub } from './inspect.ts'
 import { findInterfaceResidues, type InterfaceResult } from './interface.ts'
 import { resolveMoleculeFile, type ResolvedMoleculeFile } from './paths.ts'
@@ -69,6 +70,8 @@ export interface MolToolOptions {
   readonly sceneOf: (session: Session, tab?: string) => MolSceneState | undefined
   readonly maxFileBytes: number
   readonly fetchTimeoutMs: number
+  /** Test seam for the BCIF summary counterpart; defaults to global fetch. */
+  readonly fetchImpl?: typeof fetch
   readonly captureTimeoutMs: number
   readonly captureWidth: number
   readonly captureHeight: number
@@ -209,6 +212,7 @@ export function registerTools(ctx: Context, options: MolToolOptions): void {
         maxBytes: options.maxFileBytes,
         timeoutMs: options.fetchTimeoutMs,
         signal: exec.signal,
+        ...(options.fetchImpl === undefined ? {} : { fetchImpl: options.fetchImpl }),
       })
       const file: ResolvedMoleculeFile = {
         absolutePath: targetPath,
@@ -217,9 +221,10 @@ export function registerTools(ctx: Context, options: MolToolOptions): void {
         bytes: download.bytes,
       }
       const tabPath = canonicalTabPath(targetPath)
+      const summaryOverride = await summarizeBcifCounterpart(source, options, exec.signal)
       return `Downloaded ${source.description} from ${download.url}\n`
         + `saved: ${tabPath} (${download.bytes.byteLength} bytes)\n\n`
-        + describeFile(file)
+        + describeFile(file, summaryOverride)
         + `\n\nUse mol_open with path "${tabPath}" to display it.`
     },
   }))
@@ -688,6 +693,7 @@ export function registerTools(ctx: Context, options: MolToolOptions): void {
   ctx.tools.register(defineTool({
     name: 'mol_measure',
     description: 'Add a distance, angle, or dihedral measurement between exactly 2/3/4 selections in a tab page. '
+      + 'Returns a numeric value computed from live residue centres when available. '
       + 'Use chain/residue/residues/comp/schema selectors, not semantic categories or raw coordinates.',
     parameters: {
       tab: { type: 'string', description: TAB_HELP },
@@ -712,7 +718,32 @@ export function registerTools(ctx: Context, options: MolToolOptions): void {
         throw new ToolArgsError([`${args.kind} needs exactly ${needed} targets, received ${args.targets.length}`])
       }
       for (const target of args.targets) assertMeasurementSelector(target)
-      return `Added a ${args.kind} measurement to ${scene.label}.`
+      const callId = String(exec.callId)
+      let numeric = ''
+      try {
+        const answers = await Promise.all(args.targets.map((_target, index) =>
+          options.inspectHub.wait(
+            agent.id,
+            `${callId}:measure:${index}`,
+            options.inspectTimeoutMs,
+            exec.signal,
+          )))
+        const centers: Point[] = []
+        for (const answer of answers) {
+          if (!answer.ok) throw new Error(answer.message)
+          const center = centerOf(answer.result)
+          if (center === undefined) throw new Error('the target had no residue centre')
+          centers.push(center)
+        }
+        const value = measurementValue(args.kind, centers)
+        if (value !== undefined && Number.isFinite(value)) {
+          numeric = `: ${value.toFixed(2)} ${measurementUnit(args.kind)} (residue centres)`
+        }
+      } catch {
+        // The measurement is already in the scene; a missing numeric probe is
+        // optional and must not turn a successful command into an error.
+      }
+      return `Added a ${args.kind} measurement${numeric} to ${scene.label}.`
     },
   }))
 
@@ -996,14 +1027,15 @@ function describeSelector(value: unknown): string {
   }
 }
 
-function describeFile(file: ResolvedMoleculeFile): string {
+function describeFile(file: ResolvedMoleculeFile, summaryOverride?: StructureSummary): string {
   const head = `<structure path="${escapeAttribute(canonicalTabPath(file.absolutePath))}" format="${file.format}" bytes="${file.bytes.byteLength}">`
   let summary: StructureSummary
   try {
-    summary = summarizeStructure({ data: file.bytes, format: file.format, label: file.label })
+    summary = summaryOverride ?? summarizeStructure({ data: file.bytes, format: file.format, label: file.label })
   } catch {
     return `${head}\n(summary unavailable for this format; the viewer can still render it)\n</structure>`
   }
+  summary = classifySummaryForDisplay(file.format, summary)
   const chains = summary.chains.length === 0
     ? '(none)'
     : summary.chains
@@ -1020,6 +1052,56 @@ function describeFile(file: ResolvedMoleculeFile): string {
     `ligands: ${ligands}`,
     '</structure>',
   ].join('\n')
+}
+
+/**
+ * BCIF is renderable but not summarizable from its bytes by core. For an RCSB
+ * BCIF download, read the matching mmCIF once so `mol_fetch` can still return a
+ * useful summary; the saved artifact remains the requested BCIF file.
+ */
+async function summarizeBcifCounterpart(
+  source: ResolvedSource,
+  options: MolToolOptions,
+  signal: AbortSignal,
+): Promise<StructureSummary | undefined> {
+  if (source.sourceDb !== 'rcsb-bcif') return undefined
+  const url = `https://files.rcsb.org/download/${source.entryId.toUpperCase()}.cif`
+  try {
+    const fetchImpl = options.fetchImpl ?? fetch
+    const abort = AbortSignal.any([signal, AbortSignal.timeout(options.fetchTimeoutMs)])
+    const response = await fetchImpl(url, { signal: abort })
+    if (!response.ok) return undefined
+    const bytes = new Uint8Array(await response.arrayBuffer())
+    if (bytes.byteLength > options.maxFileBytes) return undefined
+    return summarizeStructure({ data: bytes, format: 'mmcif' })
+  } catch {
+    return undefined
+  }
+}
+
+/** Adapter-side display classification for coordinate-only small-molecule files. */
+function classifySummaryForDisplay(format: ResolvedMoleculeFile['format'], summary: StructureSummary): StructureSummary {
+  if (summary.chains.length !== 1) return summary
+  const [chain] = summary.chains
+  if (chain === undefined) return summary
+  if (format === 'xyz' && chain.kind === 'polymer') {
+    return {
+      ...summary,
+      chains: [{ ...chain, kind: 'ligand' }],
+      ligands: summary.ligands.length > 0
+        ? summary.ligands
+        : [{ compId: chain.compIds[0] ?? 'XYZ', count: 1 }],
+    }
+  }
+  if (
+    format === 'gro'
+    && chain.kind === 'polymer'
+    && chain.compIds.length > 0
+    && chain.compIds.every(compId => ['WAT', 'HOH', 'H2O'].includes(compId))
+  ) {
+    return { ...summary, chains: [{ ...chain, kind: 'water' }] }
+  }
+  return summary
 }
 
 function escapeAttribute(value: string): string {

@@ -99,7 +99,7 @@ away.
 | `mol_style` | `tab?`, `type?`, `color?`, `target?`, `replace?`, `colorParams?` | Append `represent` to the tab (`tab` defaults to active). `replace` defaults to `true`: clear the current representations, then draw the new one (a `structureId` target limits the clear to that structure). Pass `replace: false` to keep them and overlay. `target` only narrows the new representation's coverage; it does not imply replace or overlay. `colorParams.value` applies to `uniform` and accepts a CSS name (`"red"`), hex (`"#ff0000"`), or an integer (`16711680`); invalid colours are rejected and the result echoes the resolved hex. |
 | `mol_select` | `tab?`, `target`, `mode?`, `focus?` | Append `select`. `mode` is `select` or `highlight`. |
 | `mol_focus` | `tab?`, `target?` | Append `focus`; target omitted frames the whole structure. |
-| `mol_measure` | `tab?`, `kind`, `targets` | Append `measure`. 2 targets for distance, 3 for angle, 4 for dihedral. |
+| `mol_measure` | `tab?`, `kind`, `targets` | Append `measure`; 2 targets for distance, 3 for angle, 4 for dihedral. Also reports a numeric value from live residue centres when available. |
 | `mol_capture` | `tab?`, `width?`, `height?`, `transparent?` | Block until the target tab delivers a PNG (default 1024×768). Returns an image attachment when the routed model accepts images, plus `savedPath` when available. |
 | `mol_export_session` | `tab?`, `path?` | Serialize the target tab with Mol*'s native `.molx` serializer and write the file. The session bundles loaded structure data (including local files), structures, styles, camera, measurements, labels, and selections. Defaults to `.mol4agent/sessions/session-<timestamp>.molx`; a directory or suffix-less path gets `.molx`. |
 

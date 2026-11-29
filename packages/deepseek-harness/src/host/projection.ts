@@ -74,6 +74,9 @@ function fold(state: MolSessionState, event: SessionEvent): MolSessionState {
     delete pendingTmScores[callId]
     const inspecting = { ...state.inspecting }
     delete inspecting[callId]
+    for (const key of Object.keys(inspecting)) {
+      if (key.startsWith(`${callId}:measure:`)) delete inspecting[key]
+    }
     const pendingExports = { ...state.pendingExports }
     delete pendingExports[callId]
     const pendingImports = { ...state.pendingImports }
@@ -81,8 +84,9 @@ function fold(state: MolSessionState, event: SessionEvent): MolSessionState {
     const pendingSessionOpens = { ...state.pendingSessionOpens }
     const sessionOpen = pendingSessionOpens[callId]
     delete pendingSessionOpens[callId]
+    const hasMeasureInspect = Object.keys(state.inspecting).some(key => key.startsWith(`${callId}:measure:`))
     const hadPending = callId in state.pending || callId in state.pendingAligns || callId in state.pendingModels
-      || callId in state.pendingTmScores || callId in state.inspecting
+      || callId in state.pendingTmScores || callId in state.inspecting || hasMeasureInspect
       || callId in state.pendingExports || callId in state.pendingImports
       || sessionOpen !== undefined
     // A successful `.molx` open/import carries the restored structures in the
@@ -273,7 +277,19 @@ function foldToolCall(state: MolSessionState, name: string, callId: string, argu
       const needed = kind === 'distance' ? 2 : kind === 'angle' ? 3 : 4
       if (targets.length !== needed) return state
       const command: MolCommand = { op: 'measure', kind, targets }
-      return withCommands(state, tab.path, [...tab.commands, command])
+      const next = withCommands(state, tab.path, [...tab.commands, command])
+      const inspecting = { ...next.inspecting }
+      for (let index = 0; index < targets.length; index += 1) {
+        const target = targets[index]!
+        const requestId = `${callId}:measure:${index}`
+        inspecting[requestId] = {
+          callId: requestId,
+          path: tab.path,
+          target,
+          detail: 'residues',
+        }
+      }
+      return { ...next, revision: next.revision + 1, inspecting }
     }
 
     case 'mol_tmscore': {
