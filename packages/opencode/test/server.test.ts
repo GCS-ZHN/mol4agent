@@ -7,6 +7,11 @@ import { after, test } from 'node:test'
 import server from '../src/server.ts'
 
 const PDB = 'ATOM      1  N   ALA A   1       0.000   0.000   0.000  1.00  0.00           N\nEND\n'
+const CRN_FIXTURE = fileURLToPath(new URL('../../../fixtures/1crn.pdb', import.meta.url))
+const BCIF_FIXTURE = fileURLToPath(new URL('../../../fixtures/formats/1crn.bcif', import.meta.url))
+const CIF_FIXTURE = fileURLToPath(new URL('../../../fixtures/1crn.cif', import.meta.url))
+const WATER_XYZ = fileURLToPath(new URL('../../../fixtures/formats/water.xyz', import.meta.url))
+const WATER_GRO = fileURLToPath(new URL('../../../fixtures/formats/water.gro', import.meta.url))
 
 let root = ''
 after(async () => {
@@ -133,6 +138,58 @@ test('mol_fetch downloads on the session server and reports the saved path', asy
     globalThis.fetch = originalFetch
     await rm(join(cwd, 'downloads'), { recursive: true, force: true })
   }
+})
+
+test('mol_fetch fills a BCIF summary from the matching mmCIF', async () => {
+  const cwd = await workspace()
+  const tools = await startTools(cwd)
+  const fetchTool = tools.get('mol_fetch')
+  assert.ok(fetchTool, 'mol_fetch was not registered')
+  const bcif = await readFile(BCIF_FIXTURE)
+  const cif = await readFile(CIF_FIXTURE)
+
+  const originalFetch = globalThis.fetch
+  const requests: string[] = []
+  globalThis.fetch = async (input) => {
+    const url = String(input)
+    requests.push(url)
+    if (url === 'https://models.rcsb.org/1CRN.bcif') return new Response(bcif, { status: 200 })
+    if (url === 'https://files.rcsb.org/download/1CRN.cif') return new Response(cif, { status: 200 })
+    return new Response('not found', { status: 404 })
+  }
+  try {
+    const result = await fetchTool.execute(
+      { entry_id: '1crn', target_path: 'downloads/1crn', source_db: 'rcsb-bcif' },
+      { sessionID: 'session-bcif', signal: new AbortController().signal },
+    )
+    assert.match(result.content, /atoms: 327, residues: 46/u)
+    assert.doesNotMatch(result.content, /summary unavailable/u)
+    assert.deepEqual(requests, [
+      'https://models.rcsb.org/1CRN.bcif',
+      'https://files.rcsb.org/download/1CRN.cif',
+    ])
+    assert.deepEqual(await readFile(join(cwd, 'downloads', '1crn.bcif')), bcif)
+  } finally {
+    globalThis.fetch = originalFetch
+    await rm(join(cwd, 'downloads'), { recursive: true, force: true })
+  }
+})
+
+test('mol_info reports XYZ and water GRO as small molecules', async () => {
+  const cwd = await workspace()
+  const tools = await startTools(cwd)
+  const info = tools.get('mol_info')
+  assert.ok(info, 'mol_info was not registered')
+  const context = { sessionID: 'session-info-small', signal: new AbortController().signal }
+
+  const xyz = await info.execute({ path: WATER_XYZ }, context)
+  assert.match(xyz.content, /- _: ligand, 1 residues, 3 atoms/u)
+  assert.match(xyz.content, /ligands: XYZ x1/u)
+  assert.doesNotMatch(xyz.content, /polymer/u)
+
+  const gro = await info.execute({ path: WATER_GRO }, context)
+  assert.match(gro.content, /- _: water, 1 residues, 3 atoms/u)
+  assert.doesNotMatch(gro.content, /polymer/u)
 })
 
 test('openPath fails clearly when the session workspace is unknown', async () => {
@@ -557,6 +614,65 @@ test('secondary-structure selectors reach styles and inspections', async () => {
   assert.match(result.content, /model: 0 \/ 10/u)
   assert.match(result.content, /secondary structure: sheet 23/u)
   assert.match(result.content, /- A4 ILE \(polymer, sheet\): 8 atoms/u)
+})
+
+test('mol_measure reports a numeric distance from live residue centres', async () => {
+  const cwd = await workspace()
+  const harness = await startHarness(cwd)
+  const open = harness.tools.get('mol_open')
+  const measure = harness.tools.get('mol_measure')
+  assert.ok(open !== undefined && measure !== undefined)
+  const context = { sessionID: 'session-measure-value', signal: new AbortController().signal }
+  await open.execute({ path: CRN_FIXTURE }, context)
+
+  const call = measure.execute({
+    kind: 'distance',
+    targets: [
+      { kind: 'residue', chain: 'A', index: 1 },
+      { kind: 'residue', chain: 'A', index: 10 },
+    ],
+  }, context)
+  let pending: { inspections: Array<{ inspectId: string }> } = { inspections: [] }
+  for (let attempt = 0; attempt < 40; attempt += 1) {
+    pending = (await harness.handlers.pendingInspections!({
+      sessionID: 'session-measure-value',
+    })) as { inspections: Array<{ inspectId: string }> }
+    if (pending.inspections.length >= 2) break
+    await new Promise(resolve => setTimeout(resolve, 5))
+  }
+  assert.equal(pending.inspections.length, 2, 'mol_measure must inspect both targets')
+
+  const centers = [[0, 0, 0], [3, 4, 0]]
+  for (let index = 0; index < 2; index += 1) {
+    const [x, y, z] = centers[index]!
+    const seqId = index === 0 ? 1 : 10
+    const delivered = await harness.handlers.deliverInspect!({
+      inspectId: pending.inspections[index]!.inspectId,
+      ok: true,
+      result: {
+        ...INSPECT_RESULT,
+        target: `residue A${String(seqId)}`,
+        detail: 'residues',
+        residueRows: [{
+          chain: 'A',
+          seqId,
+          labelSeqId: seqId,
+          compId: 'THR',
+          kind: 'polymer',
+          atoms: 1,
+          x,
+          y,
+          z,
+        }],
+      },
+    })
+    assert.deepEqual(delivered, { ok: true })
+  }
+
+  const result = await call
+  assert.match(result.content, /Added a distance measurement: 5\.00 A \(residue centres\)\./u)
+  const command = sceneStore().snapshot('session-measure-value', null)?.commands.at(-1)
+  assert.equal(command?.op, 'measure')
 })
 
 test('mol_tmscore queues a read-only query and formats the answer', async () => {
