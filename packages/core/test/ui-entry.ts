@@ -106,6 +106,12 @@ async function run(): Promise<void> {
   // summary would disagree on an assembly-limited structure.
   const afterRemoveInspected = viewer.inspect()
 
+  // In-place assembly switch: rebuild the remaining 7CZD structure with all
+  // chains and keep its representations attached.
+  const assemblySwitch = await viewer.execute({ op: 'assembly', structureId: 'reference', assembly: 'all' })
+  const afterAssembly = viewer.inspect()
+  const afterAssemblyList = viewer.listStructures()
+
   // A `.molx` carries one snapshot entry, which would otherwise show Mol*'s
   // top-left snapshot selector with a raw timestamp. Single-snapshot sessions
   // must hide it; the class is what the core CSS keys on.
@@ -146,6 +152,9 @@ async function run(): Promise<void> {
       singleSnapshotClass,
       snapshotHidden,
       afterRemoveInspected,
+      assemblySwitch,
+      afterAssembly,
+      afterAssemblyList,
       png: base64(png),
     }),
   })

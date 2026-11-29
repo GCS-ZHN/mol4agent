@@ -177,7 +177,7 @@ interface SceneEntry {
   readonly label?: string
   readonly format: MolFormat
   /** Resolved assembly: a declared id, or `model` when the whole file was built. */
-  readonly assembly?: string
+  assembly?: string
   readonly summary: StructureSummary
 }
 
@@ -720,6 +720,74 @@ async function setModelForEntry(
   return position
 }
 
+/**
+ * Rebuild one structure with another biological assembly in place.
+ *
+ * Updating the `StructureFromModel` transform keeps the structure cell ref,
+ * its components/representations, and the alignment decorator; Mol* recreates
+ * the molecular structure below them. The id and scene neighbours are
+ * therefore preserved while styles and transforms stay attached.
+ */
+async function setAssemblyForEntry(
+  plugin: PluginContext,
+  entry: SceneEntry,
+  assembly: AssemblySelection,
+): Promise<string> {
+  const transform = plugin.state.data.tree.transforms.get(entry.cellRef)
+  if (transform === undefined || transform.transformer !== StateTransforms.Model.StructureFromModel) {
+    throw new Mol4AgentError(
+      'INVALID_COMMAND',
+      `structure "${entry.id}" was not built from a model/assembly and cannot switch assemblies`,
+    )
+  }
+  const oldParams = (transform.params ?? {}) as {
+    readonly type?: { readonly name?: string; readonly params?: Readonly<Record<string, unknown>> }
+  }
+  const model = rootStructureOf(plugin, entry)?.models[0]
+  let assemblyIds: readonly string[] = []
+  try {
+    assemblyIds = model === undefined
+      ? []
+      : ModelSymmetry.Provider.get(model as never)?.assemblies.map(item => item.id) ?? []
+  } catch {
+    // Formats without a symmetry provider simply have no assemblies.
+  }
+  const resolved = assembly === 'all'
+    ? 'model'
+    : assembly === 'first'
+      ? (assemblyIds[0] ?? 'model')
+      : assembly
+  if (resolved !== 'model' && !assemblyIds.includes(resolved)) {
+    throw new Mol4AgentError(
+      'INVALID_COMMAND',
+      assemblyIds.length === 0
+        ? `assembly "${assembly}" cannot be loaded: the file declares no biological assembly; use assembly "all"`
+        : `assembly "${assembly}" is not declared by the file; available assemblies: ${assemblyIds.join(', ')}`,
+    )
+  }
+  const common: Record<string, unknown> = {}
+  if (oldParams.type?.params?.dynamicBonds !== undefined) {
+    common.dynamicBonds = oldParams.type.params.dynamicBonds
+  }
+  if (oldParams.type?.params?.mergeBySymmetry !== undefined) {
+    common.mergeBySymmetry = oldParams.type.params.mergeBySymmetry
+  }
+  const type = resolved === 'model'
+    ? { name: 'model', params: common }
+    : { name: 'assembly', params: { ...common, id: resolved } }
+  await plugin.runTask(plugin.state.data.updateTree(
+    plugin.state.data.build().to(entry.cellRef).update({ ...oldParams, type }),
+  ))
+  const restored = restoredStructures(plugin).find(item => item.id === entry.id)
+  if (restored !== undefined) entry.cellRef = restored.cellRef
+  const structure = effectiveStructureOf(plugin, entry)
+  if (structure !== undefined) await ensureSecondaryStructure(plugin, structure)
+  await tagStructure(plugin, entry.cellRef, entry.id, entry.format, entry.label)
+  entry.assembly = resolved
+  plugin.canvas3d?.requestDraw()
+  return resolved
+}
+
 async function executeCommand(
   plugin: PluginContext,
   command: MolCommand,
@@ -1029,6 +1097,34 @@ async function executeCommand(
           op: command.op,
           data: position,
           message: `model ${position.model + 1} / ${position.modelCount} (zero-based index ${position.model})`,
+        }
+      } catch (reason) {
+        return {
+          ok: false,
+          op: command.op,
+          code: reason instanceof Mol4AgentError ? reason.code : 'INVALID_COMMAND',
+          message: reason instanceof Error ? reason.message : String(reason),
+        }
+      }
+    }
+
+    case 'assembly': {
+      const entry = findEntry(scene, command.structureId)
+      if (entry === undefined) {
+        return {
+          ok: false,
+          op: command.op,
+          code: 'UNKNOWN_STRUCTURE',
+          message: `no structure with id "${command.structureId}" is loaded`,
+        }
+      }
+      try {
+        const assembly = await setAssemblyForEntry(plugin, entry, command.assembly)
+        return {
+          ok: true,
+          op: command.op,
+          data: { assembly },
+          message: `switched structure ${entry.id} to assembly ${assembly}`,
         }
       } catch (reason) {
         return {

@@ -481,6 +481,12 @@ export type MolCommand =
     /** Zero-based trajectory/model index. */
     readonly model: number
   }
+  | {
+    readonly op: 'assembly'
+    readonly structureId: string
+    /** `first`, `all`, or a declared assembly id. */
+    readonly assembly: AssemblySelection
+  }
 
 export type Mol4AgentErrorCode =
   | 'INVALID_COMMAND'
@@ -658,6 +664,8 @@ const COMMAND_OPS = new Set<MolCommand['op']>([
   'remove-structure',
   'visibility',
   'align',
+  'model',
+  'assembly',
 ])
 
 export function isMolFormat(value: unknown): value is MolFormat {

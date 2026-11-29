@@ -228,6 +228,10 @@ test('loads two structures, aligns them, and captures a PNG', { timeout: 150_000
     'diagnostics and inspection describe the same built hierarchy',
   )
   assert.equal(result.removed.ok, true, JSON.stringify(result.removed))
+  assert.equal(result.assemblySwitch.ok, true, JSON.stringify(result.assemblySwitch))
+  assert.equal(result.afterAssemblyList[0].assembly, 'model', '"all" builds the whole file model')
+  assert.equal(result.afterAssembly.atoms, 4375, 'assembly "all" loads every chain')
+  assert.ok(result.afterAssembly.styles.length > 0, 'representations survive the assembly switch')
   assert.equal(result.singleSnapshotClass, true, 'single-snapshot session must set the hide class')
   assert.equal(result.snapshotHidden, true, 'single-snapshot selector must be hidden')
 

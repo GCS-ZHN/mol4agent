@@ -116,8 +116,10 @@ interface MolLoadOptions {
 whole file; it is absent for a `.molx` restore, which carries no assembly
 metadata. `summarizeStructure()` lists the declared ids in
 `StructureSummary.assemblies`, so an adapter can validate a choice before
-loading. Assembly selection is a load-time option, not a replayable command: to
-switch later, reload the structure with the new choice.
+loading. Pass `assembly` at load time, or switch an already-loaded structure
+with the replayable [`assembly` command](#commands); the latter updates the
+structure in place and keeps its id, scene neighbours, representations, and
+alignment transform.
 
 `createMolViewer` waits up to 3 s for the container to get a non-zero box, mounts
 the official Mol* UI, and follows later resizes. It injects Mol*'s light/dark
@@ -210,6 +212,8 @@ can be stored in a session log, then replayed after `load()`.
 | `measure` | `kind: 'distance' \| 'angle' \| 'dihedral'`, `targets` 2/3/4 | Add a measurement |
 | `label` | `target`, optional `text` | Add a 3D label |
 | `align` | `reference`, `target`, optional `method`, `referenceChain`, `targetChain` | Superpose target onto reference; `method` is `tm-align` (default) or `sequence` |
+| `model` | `structureId`, `model` | Switch one structure to a zero-based trajectory model/frame; representations, colours, camera, and the rest of the scene stay intact |
+| `assembly` | `structureId`, `assembly` | Rebuild one structure with `first`, `all`, or a declared assembly id in place; the id, neighbours, representations, and alignment transform are preserved |
 | `remove-structure` | `structureId` | Remove one structure from the scene |
 | `visibility` | `structureId`, `visible` | Show/hide one structure without removing it |
 
@@ -229,6 +233,7 @@ Examples:
 ] }
 { op: 'label', target: { kind: 'ligand' }, text: 'ATP' }
 { op: 'align', reference: 'structure', target: 'target', method: 'tm-align', referenceChain: 'A', targetChain: 'A' }
+{ op: 'assembly', structureId: 'structure', assembly: '2' }
 { op: 'visibility', structureId: 'target', visible: false }
 { op: 'remove-structure', structureId: 'target' }
 ```

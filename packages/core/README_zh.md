@@ -112,8 +112,9 @@ interface MolLoadOptions {
 `LoadedStructure.assembly` 报告实际构建的 id；整文件构建时为 `model`；从 `.molx`
 恢复的结构没有组装元数据，因此该字段缺省。
 `summarizeStructure()` 在 `StructureSummary.assemblies` 中列出已声明的 id，
-适配包可在加载前校验选择。组装选择是加载期选项，不是可回放命令；之后要切换
-就用新的选择重新加载该结构。
+适配包可在加载前校验选择。加载时传 `assembly`，或用可回放的
+[`assembly` 命令](#命令)切换已加载结构；后者原地更新结构，保留 id、相邻结构、
+表示和叠合变换。
 
 `createMolViewer` 最多等待容器 3 秒拿到非零尺寸，挂载 Mol* 官方 UI，并
 跟随后续 resize。每个 viewer 注入一次 Mol* light/dark 样式表，`dispose()`
@@ -204,6 +205,8 @@ interface StructureData {
 | `measure` | `kind: 'distance' \| 'angle' \| 'dihedral'`，`targets` 2/3/4 个 | 添加测量 |
 | `label` | `target`，可选 `text` | 添加 3D 标签 |
 | `align` | `reference`、`target`，可选 `method`、`referenceChain`、`targetChain` | 把 target 叠合到 reference；`method` 为 `tm-align`（默认）或 `sequence` |
+| `model` | `structureId`、`model` | 把一个结构切到零基 trajectory model/frame；表示、颜色、镜头和场景其余状态保持不变 |
+| `assembly` | `structureId`、`assembly` | 把结构原地重建为 `first`、`all` 或声明的组装 id；id、相邻结构、表示和叠合变换保持不变 |
 | `remove-structure` | `structureId` | 从场景移除一个结构 |
 | `visibility` | `structureId`、`visible` | 显示/隐藏一个结构，但不移除 |
 
@@ -223,6 +226,7 @@ interface StructureData {
 ] }
 { op: 'label', target: { kind: 'ligand' }, text: 'ATP' }
 { op: 'align', reference: 'structure', target: 'target', method: 'tm-align', referenceChain: 'A', targetChain: 'A' }
+{ op: 'assembly', structureId: 'structure', assembly: '2' }
 { op: 'visibility', structureId: 'target', visible: false }
 { op: 'remove-structure', structureId: 'target' }
 ```
