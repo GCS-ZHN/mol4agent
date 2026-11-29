@@ -1,0 +1,34 @@
+{
+  "comprehensive": [
+    {
+      "prompt": "对 Mol* 适配器做一场 1D3Z 综合考试。使用 fixtures/1d3z.pdb。依次完成并报告：(1) mol_open 该文件，初始 model=4；(2) mol_inspect 查询当前显示状态，报告 model/modelCount、secondary structure 计数、若干 residue 的 SS、坐标和 style；(3) 用 mol_style 把整体改成 licorice + uniform red；(4) 用一次 mol_style，target 为 {\"kind\":\"secondary-structure\",\"value\":\"sheet\"}，type=cartoon，color=secondary-structure，replace=false，给所有 sheet 残基叠加 cartoon，并确认红色 licorice 仍在；(5) mol_model 切换到 model 7，再用 mol_inspect 确认坐标变化、model 7/10、SS 计数不变、两个 style 都保留；(6) mol_inspect target=sheet，确认返回 23 个 sheet residues；(7) 尝试 mol_model model=10，确认返回越界错误；(8) mol_export_session 到 .mol4agent/sessions/1d3z-comprehensive-exam.molx，再用 mol_open 在独立 tab 打开，确认 model 7、styles、SS 都恢复；(9) mol_capture 生成截图。不要使用独立的 PDB 解析或自己计算二级结构；SS 必须来自当前已加载的 Mol* Structure/SecondaryStructureProvider。",
+      "expect": [
+        "mol_open 1D3Z model=4 显示 10 models、model 4/10，并成功挂载 viewer",
+        "mol_inspect 返回 model=4、modelCount=10，secondaryStructureCounts 为 helix 22、sheet 23、none 31，residue 行带 sheet/helix/none 标签",
+        "mol_style licorice + uniform red 后 mol_inspect 显示 ball-and-stick / uniform / base #ff0000，而不是 cartoon",
+        "一次 secondary-structure=sheet 的 cartoon overlay 增加第二个 component/representation，并保留红色 licorice 底层",
+        "mol_model 7 后 mol_inspect 返回 model=7/10，坐标发生改变，SS 计数仍为 helix 22、sheet 23、none 31，两个 style 均保留",
+        "mol_inspect target=secondary-structure sheet 返回 23 residues、417 atoms，所有 residue 行均为 sheet",
+        "mol_model model=10 返回清晰的 out-of-range 错误，且当前 model 不改变",
+        "mol_export_session 生成 .molx，mol_open 在独立 tab 恢复 model 7、红色 licorice 和 sheet cartoon overlay",
+        "mol_capture 返回 ready 状态和有效 PNG 截图",
+        "adapter 直接或间接使用 Mol* 已加载 Structure 的 SecondaryStructureProvider 查询 SS，没有重新读取 PDB 或独立计算 DSSP"
+      ],
+      "unexpect": [
+        "licorice 静默 fallback 成 cartoon",
+        "mol_model 切到 7 后 sheet cartoon overlay 丢失，或红色 licorice 丢失",
+        "mol_inspect 不返回 secondaryStructureCounts / residue.secondaryStructure，或返回 unknown",
+        "secondary-structure selector 被 schema/validator 拒绝，或匹配不到 sheet 残基",
+        "mol_open 忽略 model 参数，仍显示 model 0",
+        "out-of-range model 被静默接受或 viewer 挂起",
+        "mol_export_session 后重新打开丢失 model 7、颜色或 SS overlay",
+        "打开 .molx 后 scene 不是独立 tab，或复用了旧 tab",
+        "创建额外的 structure 或 snapshot",
+        "调用 mol_import_session 或依赖该旧工具",
+        "adapter 自行二次读取 PDB、运行独立 SS 计算脚本，或根据文件重新计算 sheet ranges",
+        "mol_inspect 试图查询未显示的 model，而不是查询当前渲染状态",
+        "viewer 超时、无响应，或截图状态不是 ready"
+      ]
+    }
+  ]
+}
