@@ -33,6 +33,8 @@ export interface MolSceneState {
   readonly path: string
   readonly format: MolFormat
   readonly label: string
+  /** Initial zero-based model index for a multi-model structure. */
+  readonly model?: number
   /**
    * Structures loaded into this scene. The primary structure is first; extra
    * entries were added with `mol_add_structure`. Older projections without this
@@ -63,6 +65,21 @@ export interface MolPendingAlign {
   /** Index of the align command in the tab's cumulative command list. */
   readonly commandIndex: number
 }
+
+/** One model/frame switch waiting for the browser's command result. */
+export interface MolPendingModel {
+  readonly callId: string
+  readonly path: string
+  /** Index of the model command in the tab's cumulative command list. */
+  readonly commandIndex: number
+  readonly structureId: string
+  readonly model: number
+}
+
+/** The browser's answer to one queued model switch. */
+export type MolModelAnswer =
+  | { readonly ok: true; readonly model: number; readonly modelCount: number }
+  | { readonly ok: false; readonly message: string }
 
 /** One TM-score calculation waiting for the browser's answer. */
 export interface MolPendingTmScore {
@@ -158,6 +175,7 @@ export interface MolSessionState {
   readonly pending: Readonly<Record<string, MolPendingCapture>>
   /** Align calls waiting for the browser to report RMSD/TM-score. */
   readonly pendingAligns: Readonly<Record<string, MolPendingAlign>>
+  readonly pendingModels: Readonly<Record<string, MolPendingModel>>
   readonly pendingTmScores: Readonly<Record<string, MolPendingTmScore>>
   readonly inspecting: Readonly<Record<string, MolPendingInspect>>
   /** Native Mol* session exports waiting for the browser. */
@@ -224,6 +242,7 @@ export const EMPTY_MOL_STATE: MolSessionState = {
   active: null,
   pending: {},
   pendingAligns: {},
+  pendingModels: {},
   pendingTmScores: {},
   inspecting: {},
   pendingExports: {},

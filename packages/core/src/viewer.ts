@@ -23,6 +23,7 @@ import { Mat4 } from 'molstar/lib/mol-math/linear-algebra'
 import { alignAndSuperpose } from 'molstar/lib/mol-model/structure/structure/util/superposition'
 import { tmAlign } from 'molstar/lib/mol-model/structure/structure/util/tm-align'
 import { Color } from 'molstar/lib/mol-util/color'
+import { modelPositionOf, setStructureModel, type ModelPosition } from './model.ts'
 import lightCss from 'molstar/build/viewer/theme/light.css'
 import darkCss from 'molstar/build/viewer/theme/dark.css'
 import { summarizeStructure } from './parse/index.ts'
@@ -93,7 +94,7 @@ export interface MolViewer {
    * `options.id` sets the id of the new (primary) structure; it defaults to
    * `structure`.
    */
-  load(data: StructureData, options?: { preset?: string; id?: string }): Promise<StructureSummary>
+  load(data: StructureData, options?: { preset?: string; id?: string; model?: number }): Promise<StructureSummary>
   /**
    * Add another structure to the current scene without clearing existing ones.
    *
@@ -101,9 +102,11 @@ export interface MolViewer {
    * scene; a generated id (`structure-2`, `structure-3`, ...) is used when it
    * is omitted.
    */
-  addStructure(data: StructureData, options?: { preset?: string; id?: string }): Promise<LoadedStructure>
+  addStructure(data: StructureData, options?: { preset?: string; id?: string; model?: number }): Promise<LoadedStructure>
   /** Remove one structure (and its components) from the scene. */
   removeStructure(id: string): Promise<void>
+  /** Switch one loaded structure to a zero-based model/frame index. */
+  setModel(structureId: string, model: number): Promise<ModelPosition>
   /** Structures currently loaded in this scene, in load order. */
   listStructures(): readonly LoadedStructure[]
   /** Current summary, when a structure is loaded. */
@@ -153,7 +156,7 @@ export interface MolViewer {
 /** Internal bookkeeping for one structure in the scene. */
 interface SceneEntry {
   readonly id: string
-  readonly cellRef: string
+  cellRef: string
   readonly label?: string
   readonly format: MolFormat
   readonly summary: StructureSummary
@@ -287,7 +290,7 @@ export async function createMolViewer(options: MolViewerOptions): Promise<MolVie
 
   const addToScene = async (
     data: StructureData,
-    options?: { preset?: string; id?: string },
+    options?: { preset?: string; id?: string; model?: number },
   ): Promise<LoadedStructure> => {
     const id = options?.id ?? nextDefaultId()
     if (!isStructureId(id)) {
@@ -315,12 +318,21 @@ export async function createMolViewer(options: MolViewerOptions): Promise<MolVie
     const representationPreset = requestedPreset === undefined || requestedPreset === 'default'
       ? undefined
       : requestedPreset
+    const frameCount = trajectory.data?.frameCount ?? 1
+    const modelIndex = options?.model ?? 0
+    if (!Number.isInteger(modelIndex) || modelIndex < 0 || modelIndex >= frameCount) {
+      throw new Mol4AgentError(
+        'LOAD_FAILED',
+        `model index ${modelIndex} is out of range; ${label} has ${frameCount} model${frameCount === 1 ? '' : 's'} (0-${frameCount - 1})`,
+      )
+    }
+    const presetParams: Record<string, unknown> = {}
+    if (representationPreset !== undefined) presetParams.representationPreset = representationPreset
+    if (modelIndex !== 0) presetParams.model = { modelIndex }
     const preset = await plugin.builders.structure.hierarchy.applyPreset(
       trajectory,
       'default',
-      representationPreset === undefined
-        ? undefined
-        : { representationPreset: representationPreset as never },
+      Object.keys(presetParams).length === 0 ? undefined : presetParams as never,
     )
     const presetStructure = (preset as {
       structure?: { cell?: { obj?: { data?: Structure }; transform?: { ref?: string } } }
@@ -445,6 +457,15 @@ export async function createMolViewer(options: MolViewerOptions): Promise<MolVie
     async removeStructure(id) {
       assertAlive()
       await removeFromScene(id)
+    },
+
+    async setModel(structureId, model) {
+      assertAlive()
+      const entry = findEntry(scene, structureId)
+      if (entry === undefined) {
+        throw new Mol4AgentError('UNKNOWN_STRUCTURE', `no structure with id "${structureId}" is loaded`)
+      }
+      return setModelForEntry(plugin, scene, entry, model)
     },
 
     listStructures() {
@@ -598,6 +619,29 @@ export async function createMolViewer(options: MolViewerOptions): Promise<MolVie
   }
 
   return viewerApi
+}
+
+/** Apply a model change and refresh the scene entry if Mol* rebuilt its structure cell. */
+async function setModelForEntry(
+  plugin: PluginContext,
+  scene: SceneState,
+  entry: SceneEntry,
+  model: number,
+): Promise<ModelPosition> {
+  const position = await setStructureModel(plugin, entry.cellRef, model)
+  const restored = restoredStructures(plugin)
+  const match = restored.find(item => item.id === entry.id)
+  const index = scene.entries.indexOf(entry)
+  const hierarchy = plugin.managers.structure.hierarchy.current.structures
+  const ref = hierarchy.find(item => item.cell.transform.ref === match?.cellRef)
+    ?? hierarchy[index]
+  if (ref === undefined) {
+    throw new Mol4AgentError('NO_STRUCTURE', `structure "${entry.id}" disappeared while switching models`)
+  }
+  entry.cellRef = ref.cell.transform.ref
+  await tagStructure(plugin, entry.cellRef, entry.id, entry.format, entry.label)
+  plugin.canvas3d?.requestDraw()
+  return position
 }
 
 async function executeCommand(
@@ -889,6 +933,34 @@ async function executeCommand(
         op: command.op,
         message: `aligned ${target.id} onto ${reference.id} (${method}): ${scores}`,
         data: result,
+      }
+    }
+
+    case 'model': {
+      const entry = findEntry(scene, command.structureId)
+      if (entry === undefined) {
+        return {
+          ok: false,
+          op: command.op,
+          code: 'UNKNOWN_STRUCTURE',
+          message: `no structure with id "${command.structureId}" is loaded`,
+        }
+      }
+      try {
+        const position = await setModelForEntry(plugin, scene, entry, command.model)
+        return {
+          ok: true,
+          op: command.op,
+          data: position,
+          message: `model ${position.model + 1} / ${position.modelCount} (zero-based index ${position.model})`,
+        }
+      } catch (reason) {
+        return {
+          ok: false,
+          op: command.op,
+          code: reason instanceof Mol4AgentError ? reason.code : 'INVALID_COMMAND',
+          message: reason instanceof Error ? reason.message : String(reason),
+        }
       }
     }
   }

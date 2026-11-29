@@ -18,6 +18,7 @@ import { baseNameOf, formatOfFile, isGzipFile, isMolxFile } from '../formats.ts'
 import type {
   MolInspectAnswer,
   MolPendingCapture,
+  MolPendingModel,
   MolSceneSessionImport,
   MolSessionExportAnswer,
   MolSessionImportAnswer,
@@ -38,6 +39,7 @@ export interface MolBodyInjected {
   readonly readBytes: (path: string, signal: AbortSignal) => Promise<Uint8Array>
   readonly deliverCapture: (callId: string, png: Uint8Array, report: Record<string, unknown>) => Promise<void>
   readonly deliverAlignResult: (callId: string, payload: unknown) => Promise<void>
+  readonly deliverModelResult: (callId: string, payload: unknown) => Promise<void>
   readonly deliverTmScore: (callId: string, answer: MolTmScoreAnswer) => Promise<void>
   readonly deliverInspect: (callId: string, answer: MolInspectAnswer) => Promise<void>
   readonly deliverSessionExport: (callId: string, answer: MolSessionExportAnswer) => Promise<void>
@@ -106,6 +108,8 @@ export function MolBody(props: MolBodyProps): ReactNode {
   const handledCaptures = useRef(new Set<string>())
   const handledAligns = useRef(new Set<string>())
   const alignResults = useRef(new Map<number, CommandResult>())
+  const handledModels = useRef(new Set<string>())
+  const modelResults = useRef(new Map<number, CommandResult>())
   const handledTmScores = useRef(new Set<string>())
   const handledInspections = useRef(new Set<string>())
   const handledExports = useRef(new Set<string>())
@@ -180,7 +184,11 @@ export function MolBody(props: MolBodyProps): ReactNode {
       const raw = await latest.readBytes(latest.path, latest.signal)
       if (viewerRef.current !== viewer) return
       const bytes = isGzipFile(latest.path) ? await gunzipBytes(raw, MAX_PREVIEW_BYTES) : raw
-      await viewer.load({ data: bytes, format: latest.format, label: baseNameOf(latest.path) }, { id: 'structure' })
+      const scene = projectionRef.current?.tabs?.[latest.path]
+      await viewer.load(
+        { data: bytes, format: latest.format, label: baseNameOf(latest.path) },
+        { id: 'structure', ...(scene?.model === undefined ? {} : { model: scene.model }) },
+      )
       latest.addResource(latest.resourceAddress)
       if (latest.content.kind === 'renderer') latest.content.loaded(latest.version ?? 'unknown')
       loaded.current = {
@@ -371,6 +379,7 @@ export function MolBody(props: MolBodyProps): ReactNode {
 
   const scene = path === '' ? undefined : projection?.tabs?.[path]
   const pendingAligns = projection?.pendingAligns
+  const pendingModels = projection?.pendingModels
   useEffect(() => {
     const viewer = viewerRef.current
     if (viewer === undefined || scene === null || scene === undefined) return
@@ -427,6 +436,7 @@ export function MolBody(props: MolBodyProps): ReactNode {
           // Cache the result: the pending request can reach this tab one render
           // after its command, and it must still get its metrics.
           if (command.op === 'align') alignResults.current.set(index, result)
+          if (command.op === 'model') modelResults.current.set(index, result)
         }
         loaded.current.applied = scene.commands.length
         for (const request of Object.values(pendingAligns ?? {})) {
@@ -447,6 +457,22 @@ export function MolBody(props: MolBodyProps): ReactNode {
             console.warn('[mol4agent] could not deliver alignment metrics', reason)
           }
         }
+        for (const request of Object.values(pendingModels ?? {})) {
+          if (request.path !== path || handledModels.current.has(request.callId)) continue
+          const result = modelResults.current.get(request.commandIndex)
+          if (result === undefined) continue
+          handledModels.current.add(request.callId)
+          const data = result.ok ? result.data as { model?: number; modelCount?: number } | undefined : undefined
+          const payload = result.ok && typeof data?.model === 'number' && typeof data.modelCount === 'number'
+            ? { ok: true, model: data.model, modelCount: data.modelCount }
+            : { ok: false, error: result.ok ? 'the viewer returned no model information' : result.message }
+          try {
+            await props.deliverModelResult(request.callId, payload)
+          } catch (reason) {
+            applyFailures.current.push(`model result: ${reason instanceof Error ? reason.message : String(reason)}`)
+            console.warn('[mol4agent] could not deliver model result', reason)
+          }
+        }
         const diagnostics = viewer.diagnostics?.()
         if (diagnostics !== undefined && diagnostics.representations === 0) {
           const fallback = await viewer.execute({ op: 'represent', style: { type: 'cartoon', color: 'chain-id' } })
@@ -457,7 +483,7 @@ export function MolBody(props: MolBodyProps): ReactNode {
         }
       })
       .catch(reason => { console.warn('[mol4agent] scene apply failed', reason) })
-  }, [scene, path, readyTick, reload, importScene, syncStructures, props.deliverAlignResult, pendingAligns])
+  }, [scene, path, readyTick, reload, importScene, syncStructures, props.deliverAlignResult, props.deliverModelResult, pendingAligns, pendingModels])
 
   const pending = projection?.pending as Readonly<Record<string, MolPendingCapture>> | undefined
   useEffect(() => {

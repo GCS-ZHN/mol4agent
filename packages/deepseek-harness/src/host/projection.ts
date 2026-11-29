@@ -37,7 +37,7 @@ const LIVE_INSPECT_KINDS = new Set(['selection', 'focus'])
 const stateSchema = z.custom<MolSessionState>(
   value => typeof value === 'object' && value !== null
     && 'revision' in value && 'tabs' in value && 'pending' in value
-    && 'pendingAligns' in value && 'pendingTmScores' in value && 'inspecting' in value
+    && 'pendingAligns' in value && 'pendingModels' in value && 'pendingTmScores' in value && 'inspecting' in value
     && 'pendingExports' in value && 'pendingImports' in value
     && 'pendingSessionOpens' in value,
 )
@@ -54,7 +54,7 @@ export function molProjectionDefinition() {
       view: state => state,
       summary: false,
     },
-    stateVersion: 8,
+    stateVersion: 9,
   } satisfies ProjectionDefinition<typeof PROJECTION_KEY, MolSessionState>
 }
 
@@ -68,6 +68,8 @@ function fold(state: MolSessionState, event: SessionEvent): MolSessionState {
     delete pending[callId]
     const pendingAligns = { ...state.pendingAligns }
     delete pendingAligns[callId]
+    const pendingModels = { ...state.pendingModels }
+    delete pendingModels[callId]
     const pendingTmScores = { ...state.pendingTmScores }
     delete pendingTmScores[callId]
     const inspecting = { ...state.inspecting }
@@ -79,7 +81,7 @@ function fold(state: MolSessionState, event: SessionEvent): MolSessionState {
     const pendingSessionOpens = { ...state.pendingSessionOpens }
     const sessionOpen = pendingSessionOpens[callId]
     delete pendingSessionOpens[callId]
-    const hadPending = callId in state.pending || callId in state.pendingAligns
+    const hadPending = callId in state.pending || callId in state.pendingAligns || callId in state.pendingModels
       || callId in state.pendingTmScores || callId in state.inspecting
       || callId in state.pendingExports || callId in state.pendingImports
       || sessionOpen !== undefined
@@ -99,6 +101,7 @@ function fold(state: MolSessionState, event: SessionEvent): MolSessionState {
       revision: next.revision + 1,
       pending,
       pendingAligns,
+      pendingModels,
       pendingTmScores,
       inspecting,
       pendingExports,
@@ -161,6 +164,26 @@ function foldToolCall(state: MolSessionState, name: string, callId: string, argu
         ...(args.focus === true ? { focus: true } : {}),
       }
       return withCommands(state, tab.path, [...tab.commands, command])
+    }
+
+    case 'mol_model': {
+      const tab = tabOf(state, args)
+      if (tab === undefined) return state
+      const structureId = typeof args.structureId === 'string' && args.structureId !== ''
+        ? args.structureId
+        : 'structure'
+      if (!structuresOfScene(tab).some(structure => structure.id === structureId)) return state
+      const model = zeroBasedModel(args.model)
+      if (model === undefined) return state
+      const command: MolCommand = { op: 'model', structureId, model }
+      const commandIndex = tab.commands.length
+      return {
+        ...withCommands(state, tab.path, [...tab.commands, command]),
+        pendingModels: {
+          ...state.pendingModels,
+          [callId]: { callId, path: tab.path, commandIndex, structureId, model },
+        },
+      }
     }
 
     case 'mol_add_structure': {
@@ -334,6 +357,8 @@ function openScene(state: MolSessionState, args: Record<string, unknown>, callId
     if (isMolxFile(path)) return openSessionScene(state, path, args, callId)
     return state
   }
+  const model = args.model === undefined ? 0 : zeroBasedModel(args.model)
+  if (model === undefined) return state
   const target = args.select === undefined ? undefined : selectorOf(args.select)
   if (args.select !== undefined && target === undefined) return state
   const style = styleOf(args)
@@ -349,6 +374,7 @@ function openScene(state: MolSessionState, args: Record<string, unknown>, callId
     path,
     format,
     label: baseNameOf(path),
+    model,
     structures: [{ id: PRIMARY_STRUCTURE_ID, path, format, label: baseNameOf(path), callId }],
     commands,
   }
@@ -453,6 +479,10 @@ function withAlignment(
       [callId]: { callId, path: tab.path, commandIndex: tab.commands.length },
     },
   }
+}
+
+function zeroBasedModel(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 0 ? value : undefined
 }
 
 function withCommands(state: MolSessionState, key: string, commands: MolCommand[]): MolSessionState {

@@ -10,9 +10,11 @@
 import type { Context } from '@deepseek-ai/cordis'
 import { canonicalTabPath } from '../tab-path.ts'
 import { AlignHub } from './align.ts'
+import { ModelHub } from './model.ts'
 import { CaptureHub } from './capture.ts'
 import {
   registerAlignResultCommand,
+  registerModelResultCommand,
   registerCaptureCommand,
   registerInspectCommand,
   registerSessionExportCommand,
@@ -36,6 +38,7 @@ export const inject = ['tools', 'sessionProjections', 'systemPrompt', 'commands'
 export async function apply(ctx: Context): Promise<void> {
   const hub = new CaptureHub()
   const alignHub = new AlignHub()
+  const modelHub = new ModelHub()
   const tmScoreHub = new TmScoreHub()
   const inspectHub = new InspectHub()
   const sessionExportHub = new SessionExportHub()
@@ -46,6 +49,8 @@ export async function apply(ctx: Context): Promise<void> {
     hub,
     alignHub,
     alignTimeoutMs: 15_000,
+    modelHub,
+    modelTimeoutMs: 15_000,
     tmScoreHub,
     tmScoreTimeoutMs: 15_000,
     inspectHub,
@@ -66,6 +71,7 @@ export async function apply(ctx: Context): Promise<void> {
   })
   registerCaptureCommand(ctx, hub)
   registerAlignResultCommand(ctx, alignHub)
+  registerModelResultCommand(ctx, modelHub)
   registerTmScoreCommand(ctx, tmScoreHub)
   registerInspectCommand(ctx, inspectHub)
   registerSessionExportCommand(ctx, sessionExportHub)
@@ -76,6 +82,7 @@ export async function apply(ctx: Context): Promise<void> {
   ctx.effect(() => () => {
     hub.dispose()
     alignHub.dispose()
+    modelHub.dispose()
     tmScoreHub.dispose()
     inspectHub.dispose()
     sessionExportHub.dispose()

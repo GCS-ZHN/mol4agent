@@ -14,13 +14,13 @@ mol4agent 的 DeepSeek Harness（DSH）适配包：右侧栏分子文档预览�
   该 `.molx` 时总会创建自己的 tab，并恢复结构、样式、镜头、测量、标签与选择。
   文件树里的 `.molx` 也走同一个结构预览器。
 - **agent 工具**：`mol_info`、`mol_inspect`、`mol_interface`、`mol_fetch`、
-  `mol_open`、`mol_add_structure`、`mol_align`、`mol_tmscore`、
+  `mol_open`、`mol_model`、`mol_add_structure`、`mol_align`、`mol_tmscore`、
   `mol_remove_structure`、`mol_list_structures`、`mol_style`、`mol_select`、
   `mol_focus`、`mol_measure`、`mol_capture`、`mol_export_session`。
 - **多结构场景**：一个 tab 页面可同时容纳多个结构，每个都有稳定 id；
   `mol_align` 把 target 叠合到 reference，`mol_tmscore` 只读比较两个选择，
   选择器可用 `structureId` 区分同名链。
-- **实时状态查询**：`mol_inspect` 直接从运行中的 Mol* 页面读取当前显示的内容
+- **实时状态查询**：`mol_inspect` 直接从运行中的 Mol* 页面读取当前显示的内容，包括当前零基 model 索引和 frame 总数
   （残基、原子、坐标、按 component 的计数、表示与解析后的颜色），包括人通过
   点击或 Mol* 面板做出的改动。只读；不解析文件，也不改变场景。
 - **数据库抓取**：`mol_fetch` 可把 PDB 条目（PDB/mmCIF/BinaryCIF）、AlphaFold
@@ -77,15 +77,16 @@ session、projection、UI。`@gcszhn/mol4agent-core` 只接收字节 + 显式 fo
 | 工具 | 参数 | 行为 |
 |---|---|---|
 | `mol_info` | `path` | 摘要链、残基、原子、配体。不打开 viewer，也不改变场景。 |
-| `mol_inspect` | `tab?`、`target?`、`detail?`、`limit?` | 读取实时 viewer：总数、按 component 的计数、残基行、或带坐标的逐原子行，以及绘制该 target 的表示/颜色。`target` 接受任意选择器或 `{"kind":"selection"}` / `{"kind":"focus"}`；结果里的 `styles` 会按绘制该 target 的每个表示列出 `type`、`color` 主题、`size` 主题，以及 `baseColor`（主题色）与 `visibleColor`（叠加 overpaint 和选择标记后的实际颜色）及其 `overlays`；`appearance` 再给出 target 整体的这一对颜色。`{kind:"selection"}` 会逐条列出每个选择项及其残基/原子数。`detail` 为 `summary`（默认，含按 component 的计数）、`residues`、`atoms`；`limit` 限制残基行数（默认 200），总数与计数不会被截断。和 `mol_capture` 一样阻塞等待页面回答。 |
+| `mol_inspect` | `tab?`、`target?`、`detail?`、`limit?` | 读取实时 viewer：总数、按 component 的计数、残基行、或带坐标的逐原子行，以及绘制该 target 的表示/颜色。`target` 接受任意选择器或 `{"kind":"selection"}` / `{"kind":"focus"}`；结果里的 `styles` 会按绘制该 target 的每个表示列出 `type`、`color` 主题、`size` 主题，以及 `baseColor`（主题色）与 `visibleColor`（叠加 overpaint 和选择标记后的实际颜色）及其 `overlays`；`appearance` 再给出 target 整体的这一对颜色。`{kind:"selection"}` 会逐条列出每个选择项及其残基/原子数。`detail` 为 `summary`（默认，含按 component 的计数）、`residues`、`atoms`；`limit` 限制残基行数（默认 200），总数与计数不会被截断。单 trajectory 还会返回 `model`（零基）和 `modelCount`。和 `mol_capture` 一样阻塞等待页面回答。 |
 | `mol_interface` | `path`、`chainsA`、`chainsB`、`cutoff?` | 在 PDB-like 文件中找两个链组之间的界面残基（默认 8 Å，0 < cutoff ≤ 30），返回可用于 `mol_style`/`mol_focus` 的区间。 |
 | `mol_fetch` | `entry_id`、`target_path`、`source_db?` | 从在线数据库下载结构并保存到 `target_path`。`source_db` 默认 `rcsb-pdb`，见[数据库来源](#数据库来源)。目标为目录（或以 `/` 结尾）时自动追加来源文件名；无后缀的路径补上来源后缀。返回保存路径和结构摘要。 |
-| `mol_open` | `path`、`type?`、`color?`、`colorParams?`、`select?`、`focus?` | 按规范化（canonical）的 `/` 分隔绝对路径创建/更新 tab 页面并设为活动 tab。结构文件会发出 `represent`，可选 `select`/`focus`。`.molx` 路径总会得到以 `.molx` 路径为 key 的独立会话 tab，并用 Mol* 原生导入器恢复；会话自带的样式/镜头/测量保留，显式 `type`/`color`/`select`/`focus` 在恢复后应用。 |
+| `mol_open` | `path`、`model?`、`type?`、`color?`、`colorParams?`、`select?`、`focus?` | 按规范化（canonical）的 `/` 分隔绝对路径创建/更新 tab 页面并设为活动 tab。结构文件会发出 `represent`，可选 `select`/`focus`；`model` 选择初始零基 model/frame（默认 0）。`.molx` 路径总会得到独立会话 tab，并用 Mol* 原生导入器恢复；会话自带的样式/镜头/测量保留。 |
 | `mol_add_structure` | `tab?`、`path`、`id?`、`type?`、`color?`、`colorParams?`、`focus?` | 向同一 tab 场景追加结构，不清空已有结构。默认 id 为 `structure-2`、`structure-3`……；结果会回显 id。 |
 | `mol_align` | `tab?`、`reference`、`target`、`method?`、`referenceChain?`、`targetChain?` | 用 Mol* TM-align（默认）或序列引导的叠合把 target 叠到 reference；可选链号限制参与叠合的 trace。 |
 | `mol_tmscore` | `tab?`、`reference`、`target` | 只读比较两个选择的 TM-align 指标：RMSD、两个 TM-score 和对齐长度；不移动任何结构。选择会归约为聚合物 trace。 |
 | `mol_remove_structure` | `tab?`、`structureId` | 追加 `remove-structure`；其他结构保留。 |
 | `mol_list_structures` | `tab?` | 列出 tab 中当前结构及其 id、label、format。 |
+| `mol_model` | `tab?`、`structureId?`、`model` | 把指定结构切到零基 model/frame。表示、颜色、镜头和 tab 其余状态保持不变。阻塞等待浏览器回报 `model`/`modelCount`。 |
 | `mol_style` | `tab?`、`type?`、`color?`、`target?`、`replace?`、`colorParams?` | 给指定 tab（默认活动 tab）追加 `represent`。`replace` 默认 `true`：先清空当前表示再绘制（带 `structureId` 的 target 只清空该结构）；传 `replace: false` 保留已有表示并叠加。`target` 只限定新表示的覆盖范围，不隐含替换或叠加。`colorParams.value` 只对 `uniform` 生效，可传 CSS 名称（`"red"`）、十六进制（`"#ff0000"`）或整数（`16711680`）；非法颜色会被拒绝，结果会回显解析后的十六进制。 |
 | `mol_select` | `tab?`、`target`、`mode?`、`focus?` | 追加 `select`；`mode` 为 `select` 或 `highlight`。 |
 | `mol_focus` | `tab?`、`target?` | 追加 `focus`；不传 target 聚焦整个结构。 |
@@ -201,6 +202,8 @@ Host 会先通过 AlphaFold JSON API 解析 `0.pdbUrl`，再下载实际文件�
 | `mol_measure` | 追加 `{ op: 'measure', kind, targets }` |
 | `mol_add_structure` | 添加 `structures[]` 条目；可选追加目标结构上的 `represent`/`focus` |
 | `mol_align` | 追加 `{ op: 'align', reference, target, method?, referenceChain?, targetChain? }` |
+| `mol_model` | 追加 `{ op: 'model', structureId, model }`，并添加 pending model 结果 |
+| `mol_open` model | 在 tab scene 上保存初始零基 `model`，client 直接加载 |
 | `mol_remove_structure` | 追加 `{ op: 'remove-structure', structureId }` |
 | `mol_list_structures` | 无；只读 projection 中的结构列表 |
 | `mol_capture` | 添加 pending 截图项；不产生 viewer 命令 |

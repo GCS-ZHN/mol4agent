@@ -105,14 +105,15 @@ stylesheet once per viewer and removes it on `dispose()`.
 
 | Method | Signature | Meaning |
 |---|---|---|
-| `load` | `(data: StructureData, options?: { preset?: string; id?: string }) => Promise<StructureSummary>` | Replace the displayed scene. Clears previous structures, components, and measurements. Text formats passed as bytes are UTF-8 decoded; `binary` is respected. `preset` defaults to `default`; built-ins are `default`, `auto`, `illustrative`, `atomic-detail`, `polymer-and-ligand`, or an adapter-registered preset name. `id` defaults to `structure`. |
-| `addStructure` | `(data: StructureData, options?: { preset?: string; id?: string }) => Promise<LoadedStructure>` | Add another structure without clearing the scene. The id must be unique; when omitted it becomes `structure-2`, `structure-3`, ... |
+| `load` | `(data: StructureData, options?: { preset?: string; id?: string; model?: number }) => Promise<StructureSummary>` | Replace the displayed scene. Clears previous structures, components, and measurements. Text formats passed as bytes are UTF-8 decoded; `binary` is respected. `preset` defaults to `default`; built-ins are `default`, `auto`, `illustrative`, `atomic-detail`, `polymer-and-ligand`, or an adapter-registered preset name. `id` defaults to `structure`; `model` is the zero-based initial model/frame. |
+| `addStructure` | `(data: StructureData, options?: { preset?: string; id?: string; model?: number }) => Promise<LoadedStructure>` | Add another structure without clearing the scene. The id must be unique; when omitted it becomes `structure-2`, `structure-3`, ... |
 | `removeStructure` | `(id: string) => Promise<void>` | Remove one structure and its components |
+| `setModel` | `(structureId: string, model: number) => Promise<ModelPosition>` | Switch one structure to a zero-based model/frame; representations, colours, camera, and the rest of the scene stay intact. See [Models and frames](#models-and-frames). |
 | `listStructures` | `() => readonly LoadedStructure[]` | Structures in the scene, in load order |
 | `summary` | `() => StructureSummary \| undefined` | Summary of the most recently loaded structure |
 | `exportSession` | `() => Promise<Uint8Array>` | Serialize the live viewer to native Mol* `.molx` bytes; see [Sessions](#sessions-molx) |
 | `importSession` | `(data: Uint8Array) => Promise<SessionImportResult>` | Restore native Mol* `.molx` bytes, replacing the scene; returns the restored structures and ids |
-| `inspect` | `(request?: InspectRequest) => InspectResult` | Read the loaded structure and the way Mol* currently draws it; read-only, see [Inspection](#inspection) |
+| `inspect` | `(request?: InspectRequest) => InspectResult` | Read the loaded structure and the way Mol* currently draws it; for one trajectory it also reports `model` (zero-based) and `modelCount`. Read-only, see [Inspection](#inspection) |
 | `tmScore` | `(request: TmScoreRequest) => TmScoreResult` | Compute TM-align RMSD/TM-score for two selections without moving either; read-only |
 | `execute` | `(command: MolCommand) => Promise<CommandResult>` | Run one command; failures are returned as `{ ok: false, code, message }` |
 | `apply` | `(commands: readonly MolCommand[]) => Promise<readonly CommandResult[]>` | Run commands in order |
@@ -369,6 +370,30 @@ resolved yet.
 `inspect` throws `Mol4AgentError` with `NO_STRUCTURE` when nothing is loaded. An
 empty selection or focus is a valid empty result. Low-resolution coarse
 (sphere/gaussian) units have no atom hierarchy and are not listed.
+
+## Models and frames
+
+A multi-model PDB/mmCIF is one structure with several trajectory frames. The
+displayed model is `ms-plugin.model-from-trajectory`'s zero-based `modelIndex`,
+not a separate structure: switching it changes only the model-dependent
+coordinates, so representations, colours, visibility, camera, measurements,
+and the tab stay intact.
+
+```ts
+const position = await viewer.setModel('structure', 4)
+// { model: 4, modelCount: 10 }
+```
+
+`load(..., { model })` and `addStructure(..., { model })` choose the initial
+model directly. The `model` command has the same effect and is replayable:
+
+```ts
+await viewer.execute({ op: 'model', structureId: 'structure', model: 7 })
+```
+
+`mol_inspect` reports the current `model` and `modelCount`; `mol_info` still
+reports the whole file's `modelCount` and atom count. Model switching does not
+create a second structure or a snapshot.
 
 ## Sessions (`.molx`)
 

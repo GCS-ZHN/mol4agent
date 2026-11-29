@@ -12,6 +12,7 @@ import type {} from '@deepseek-ai/dsh-commands'
 import type { ImageBlock } from '@deepseek-ai/dsh-llm'
 import type { AlignmentResult, TmScoreResult } from '@gcszhn/mol4agent-core/protocol'
 import type { AlignDelivery, AlignHub } from './align.ts'
+import type { ModelDelivery, ModelHub } from './model.ts'
 import type { CaptureHub } from './capture.ts'
 import type { InspectHub } from './inspect.ts'
 import type { MolTmScoreAnswer } from '../state.ts'
@@ -48,6 +49,46 @@ export function registerCaptureCommand(ctx: Context, hub: CaptureHub): void {
   })
 }
 
+
+/** Register `mol4agent_model_result` (browser → Host model change result). */
+export function registerModelResultCommand(ctx: Context, hub: ModelHub): void {
+  ctx.commands.register({
+    name: 'mol4agent_model_result',
+    description: 'Internal: report a molecular model change to a waiting mol_model call.',
+    input: { hint: 'internal model result' },
+    recordInput: false,
+    handler: invocation => {
+      const [callId, encoded] = invocation.rawInput.trim().split(/\s+/u)
+      if (callId === undefined || callId === '') return { kind: 'error', text: 'missing model call id' }
+      if (encoded === undefined) return { kind: 'error', text: 'missing model result' }
+      let parsed: unknown
+      try {
+        parsed = JSON.parse(decodeURIComponent(encoded))
+      } catch {
+        return { kind: 'error', text: 'invalid model result JSON' }
+      }
+      const delivery = parseModelDelivery(parsed)
+      if (delivery === undefined) return { kind: 'error', text: 'invalid model result payload' }
+      const delivered = hub.deliver(invocation.agent.id, callId, delivery)
+      return delivered
+        ? { kind: 'success' }
+        : { kind: 'error', text: `no pending model change for ${callId}` }
+    },
+  })
+}
+
+function parseModelDelivery(value: unknown): ModelDelivery | undefined {
+  if (typeof value !== 'object' || value === null) return undefined
+  const candidate = value as { ok?: unknown; model?: unknown; modelCount?: unknown; error?: unknown }
+  if (candidate.ok === true) {
+    if (typeof candidate.model !== 'number' || typeof candidate.modelCount !== 'number') return undefined
+    return { ok: true, model: candidate.model, modelCount: candidate.modelCount }
+  }
+  if (candidate.ok === false && typeof candidate.error === 'string' && candidate.error !== '') {
+    return { ok: false, error: candidate.error }
+  }
+  return undefined
+}
 
 /** Register `mol4agent_align_result` (browser → Host alignment metrics). */
 export function registerAlignResultCommand(ctx: Context, hub: AlignHub): void {

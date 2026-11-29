@@ -37,6 +37,7 @@ import { canonicalTabPath } from '../tab-path.ts'
 import { normalizeSelector } from '../selector.ts'
 import { nextStructureId, resolveAddStructureId, structuresOfScene, type MolSceneState, type MolSceneStructure, type MolSessionState } from '../state.ts'
 import type { AlignHub } from './align.ts'
+import type { ModelHub } from './model.ts'
 import type { TmScoreHub } from './tm-score.ts'
 import { captureFileName, type CaptureHub } from './capture.ts'
 import { downloadMoleculeSource, FetchTargetError, resolveFetchTarget } from './fetch.ts'
@@ -56,6 +57,8 @@ export interface MolToolOptions {
   readonly hub: CaptureHub
   readonly alignHub: AlignHub
   readonly alignTimeoutMs: number
+  readonly modelHub: ModelHub
+  readonly modelTimeoutMs: number
   readonly tmScoreHub: TmScoreHub
   readonly tmScoreTimeoutMs: number
   readonly inspectHub: InspectHub
@@ -226,9 +229,11 @@ export function registerTools(ctx: Context, options: MolToolOptions): void {
       + '(keyed by its canonical `/`-separated absolute path) and make it the active tab. '
       + 'A .molx open always creates/uses its own session tab and restores the bundled structures, '
       + 'representations, colours, camera, measurements, labels, and selections. '
+      + 'For a multi-model structure, pass model (zero-based; default 0) to choose the initial model. '
       + 'The page opens automatically and the result includes the tab page id.',
     parameters: {
       path: { type: 'string', required: true, description: 'Structure or .molx session path, absolute or relative to the session working directory.' },
+      model: { type: 'number', description: 'Zero-based model index to display for a multi-model structure. Defaults to 0.' },
       type: { type: 'string', enum: REPRESENTATION_TYPES, description: 'Optional representation type; defaults to the adapter preset for a structure and leaves the session style alone for .molx.' },
       color: { type: 'string', enum: COLOR_THEMES, description: 'Optional color theme; defaults to chain-id for a structure and leaves the session style alone for .molx.' },
       colorParams: { type: 'json', description: 'Optional color theme params. For a uniform color pass {"value": "red"}, {"value": "#ff0000"}, or {"value": 16711680}.' },
@@ -299,8 +304,21 @@ export function registerTools(ctx: Context, options: MolToolOptions): void {
         }
       }
       const file = await resolveMoleculeFile(ctx, agent, args.path, options.maxFileBytes, exec.signal)
+      const model = args.model ?? 0
+      let modelCount = 1
+      try {
+        modelCount = summarizeStructure({ data: file.bytes, format: file.format, label: file.label }).modelCount
+      } catch {
+        // BCIF has no adapter-side summary; the viewer will validate it.
+      }
+      if (!Number.isInteger(model) || model < 0 || model >= modelCount) {
+        throw new ToolArgsError([
+          `model index ${model} is out of range`,
+          `${file.label} has ${modelCount} model${modelCount === 1 ? '' : 's'} (0-${modelCount - 1})`,
+        ])
+      }
       return {
-        text: `${describeFile(file)}\n\n<viewer>Opened in the sidebar preview. Tab page: ${escapeAttribute(canonicalTabPath(file.absolutePath))}. Primary structure id: structure. Pass the tab path as tab to operate this page after opening another.</viewer>`,
+        text: `${describeFile(file)}\n\nModel index ${model} selected (zero-based).\n\n<viewer>Opened in the sidebar preview. Tab page: ${escapeAttribute(canonicalTabPath(file.absolutePath))}. Primary structure id: structure. Pass the tab path as tab to operate this page after opening another.</viewer>`,
       }
     },
   }))
@@ -548,6 +566,44 @@ export function registerTools(ctx: Context, options: MolToolOptions): void {
         ])
       }
       return { path: targetPath, size: bytes.byteLength }
+    },
+  }))
+
+  ctx.tools.register(defineTool({
+    name: 'mol_model',
+    description: 'Switch the displayed model/frame of one loaded multi-model structure. '
+      + 'Model indexes are zero-based; switching keeps the representation, colours, camera, and the rest of the tab intact. '
+      + 'Use mol_inspect after switching to read the current model coordinates and styles.',
+    parameters: {
+      tab: { type: 'string', description: TAB_HELP },
+      structureId: { type: 'string', description: `Structure id whose model changes. Defaults to "structure". ${STRUCTURE_ID_HELP}` },
+      model: { type: 'number', required: true, description: 'Zero-based model/frame index, e.g. 0 for the first model or 9 for the tenth.' },
+    },
+    isConcurrencySafe: () => false,
+    output: {
+      schema: { type: 'string' },
+      render: (_args, text) => [{ type: 'text', text }],
+    },
+    async execute(args, exec) {
+      const agent = requireAgent(exec)
+      const scene = requireScene(options, agent, args.tab, 'switching models')
+      const structureId = args.structureId ?? 'structure'
+      if (!activeStructuresOf(scene).some(structure => structure.id === structureId)) {
+        throw new ToolArgsError([`no loaded structure with id "${structureId}"`, 'use mol_list_structures to see ids'])
+      }
+      if (!Number.isInteger(args.model) || args.model < 0) {
+        throw new ToolArgsError(['model must be a non-negative integer'])
+      }
+      let delivery
+      try {
+        delivery = await options.modelHub.wait(agent.id, String(exec.callId), options.modelTimeoutMs, exec.signal)
+      } catch (reason) {
+        throw new ToolArgsError([reason instanceof Error ? reason.message : String(reason)])
+      }
+      if (!delivery.ok) throw new ToolArgsError([delivery.error])
+      return `Switched ${structureId} to model index ${delivery.model} `
+        + `(${delivery.model + 1} / ${delivery.modelCount}, zero-based index ${delivery.model}). `
+        + 'Use mol_inspect to read the current coordinates and styles.'
     },
   }))
 

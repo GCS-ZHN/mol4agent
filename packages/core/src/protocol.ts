@@ -314,6 +314,10 @@ export interface InspectResult {
   readonly residues: number
   readonly chains: number
   readonly models: number
+  /** Current zero-based model index, when the target is one trajectory. */
+  readonly model?: number
+  /** Trajectory frame count, when the target is one trajectory. */
+  readonly modelCount?: number
   /** Per component id totals, always complete regardless of the row budget. */
   readonly counts: readonly InspectCount[]
   /** Residue rows; present for `residues` and `atoms` detail. */
@@ -390,6 +394,12 @@ export type MolCommand =
     readonly referenceChain?: string
     /** Restrict the target alignment to one chain (auth_asym_id). */
     readonly targetChain?: string
+  }
+  | {
+    readonly op: 'model'
+    readonly structureId: string
+    /** Zero-based trajectory/model index. */
+    readonly model: number
   }
 
 export type Mol4AgentErrorCode =

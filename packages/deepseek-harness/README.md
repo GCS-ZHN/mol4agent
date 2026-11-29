@@ -18,14 +18,14 @@ preview that an agent can operate.
   bundled structures, styles, camera, measurements, labels, and selections.
   The file tree opens `.molx` files in the same structure previewer.
 - **Agent tools**: `mol_info`, `mol_inspect`, `mol_interface`, `mol_fetch`,
-  `mol_open`, `mol_add_structure`, `mol_align`, `mol_tmscore`,
+  `mol_open`, `mol_model`, `mol_add_structure`, `mol_align`, `mol_tmscore`,
   `mol_remove_structure`, `mol_list_structures`, `mol_style`, `mol_select`,
   `mol_focus`, `mol_measure`, `mol_capture`, `mol_export_session`.
 - **Multi-structure scenes**: one tab page can hold several structures with
   stable ids; `mol_align` superposes one onto another, `mol_tmscore` compares
   two selections read-only, and selectors accept `structureId` to disambiguate
   equal chain ids.
-- **Live-state inspection**: `mol_inspect` reads what the viewer currently shows
+- **Live-state inspection**: `mol_inspect` reads what the viewer currently shows, including the current zero-based model index and frame count
   (residues, atoms, coordinates, per-component counts, representations and
   resolved colours) straight from the running Mol* page, including changes a
   human made by clicking or through the Mol* panel. Read-only; it never parses
@@ -86,15 +86,16 @@ away.
 | Tool | Parameters | Behavior |
 |---|---|---|
 | `mol_info` | `path` | Summarize chains, residues, atoms, ligands. Does not open a viewer or change the scene. |
-| `mol_inspect` | `tab?`, `target?`, `detail?`, `limit?` | Read the live viewer: totals, per-component counts, residue rows, or per-atom rows with coordinates, plus the representations/colours drawing the target. `target` accepts any selector or `{"kind":"selection"}` / `{"kind":"focus"}`; `styles` lists, per representation drawing the target, `type`, `color` theme, `size` theme, and both `baseColor` (theme colour) and `visibleColor` (after overpaint and the selection marker) with the `overlays` responsible; `appearance` repeats that pair for the target as a whole. `{kind:"selection"}` reports every selection entry with its own residue/atom totals. `detail` is `summary` (default, includes per-component counts), `residues`, or `atoms`; `limit` caps residue rows (default 200) without truncating totals or counts. Blocks until the page answers, like `mol_capture`. |
+| `mol_inspect` | `tab?`, `target?`, `detail?`, `limit?` | Read the live viewer: totals, per-component counts, residue rows, or per-atom rows with coordinates, plus the representations/colours drawing the target. `target` accepts any selector or `{"kind":"selection"}` / `{"kind":"focus"}`; `styles` lists, per representation drawing the target, `type`, `color` theme, `size` theme, and both `baseColor` (theme colour) and `visibleColor` (after overpaint and the selection marker) with the `overlays` responsible; `appearance` repeats that pair for the target as a whole. `{kind:"selection"}` reports every selection entry with its own residue/atom totals. `detail` is `summary` (default, includes per-component counts), `residues`, or `atoms`; `limit` caps residue rows (default 200) without truncating totals or counts. For a single trajectory it also returns `model` (zero-based) and `modelCount`. Blocks until the page answers, like `mol_capture`. |
 | `mol_interface` | `path`, `chainsA`, `chainsB`, `cutoff?` | Find interface residues between two chain groups (default 8 Å, 0 < cutoff ≤ 30) in PDB-like files. Returns ranges for `mol_style`/`mol_focus`. |
 | `mol_fetch` | `entry_id`, `target_path`, `source_db?` | Download a structure from an online database and save it at `target_path`. `source_db` defaults to `rcsb-pdb`; see [database sources](#database-sources). A directory target (or trailing slash) appends the source file name, and a suffix-less path gets the source suffix. Returns the saved path plus a summary. |
-| `mol_open` | `path`, `type?`, `color?`, `colorParams?`, `select?`, `focus?` | Create/update the tab page keyed by its canonical `/`-separated absolute path and make it active. For a structure file it emits `represent` and optionally `select`/`focus`. A `.molx` path always gets its own session tab keyed by the `.molx` path and is restored with Mol*'s native importer; its bundled style/camera/measurements are preserved, and explicit `type`/`color`/`select`/`focus` are applied after the restore. |
+| `mol_open` | `path`, `model?`, `type?`, `color?`, `colorParams?`, `select?`, `focus?` | Create/update the tab page keyed by its canonical `/`-separated absolute path and make it active. For a structure file it emits `represent` and optionally `select`/`focus`; `model` selects the initial zero-based model/frame (default 0). A `.molx` path always gets its own session tab keyed by the `.molx` path and is restored with Mol*'s native importer; its bundled style/camera/measurements are preserved. |
 | `mol_add_structure` | `tab?`, `path`, `id?`, `type?`, `color?`, `colorParams?`, `focus?` | Add another structure to the same tab scene without replacing existing ones. Default ids are `structure-2`, `structure-3`, ...; the result echoes the id. |
 | `mol_align` | `tab?`, `reference`, `target`, `method?`, `referenceChain?`, `targetChain?` | Superpose the target onto the reference with Mol* TM-align (default) or sequence-guided superposition. Optional chains restrict the trace used for alignment. |
 | `mol_tmscore` | `tab?`, `reference`, `target` | Read-only TM-align comparison of two selections; returns RMSD, both TM-scores, and aligned length without moving either structure. Selections are reduced to polymer trace atoms. |
 | `mol_remove_structure` | `tab?`, `structureId` | Append `remove-structure`; other structures stay. |
 | `mol_list_structures` | `tab?` | List the active structures in the tab with ids, labels, and formats. |
+| `mol_model` | `tab?`, `structureId?`, `model` | Switch one loaded structure to a zero-based model/frame. Representations, colours, camera, and the rest of the tab stay intact. Blocks until the browser reports `model`/`modelCount`. |
 | `mol_style` | `tab?`, `type?`, `color?`, `target?`, `replace?`, `colorParams?` | Append `represent` to the tab (`tab` defaults to active). `replace` defaults to `true`: clear the current representations, then draw the new one (a `structureId` target limits the clear to that structure). Pass `replace: false` to keep them and overlay. `target` only narrows the new representation's coverage; it does not imply replace or overlay. `colorParams.value` applies to `uniform` and accepts a CSS name (`"red"`), hex (`"#ff0000"`), or an integer (`16711680`); invalid colours are rejected and the result echoes the resolved hex. |
 | `mol_select` | `tab?`, `target`, `mode?`, `focus?` | Append `select`. `mode` is `select` or `highlight`. |
 | `mol_focus` | `tab?`, `target?` | Append `focus`; target omitted frames the whole structure. |
@@ -214,6 +215,8 @@ range.
 | `mol_measure` | Append `{ op: 'measure', kind, targets }` |
 | `mol_add_structure` | Add a `structures[]` entry; optional targeted `represent`/`focus` commands |
 | `mol_align` | Append `{ op: 'align', reference, target, method?, referenceChain?, targetChain? }` |
+| `mol_model` | Append `{ op: 'model', structureId, model }` and add a pending model result |
+| `mol_open` model | Store the initial zero-based `model` on the tab scene; the client loads it directly |
 | `mol_remove_structure` | Append `{ op: 'remove-structure', structureId }` |
 | `mol_list_structures` | None; lists projection structures only |
 | `mol_capture` | Add a pending capture entry; no viewer command |

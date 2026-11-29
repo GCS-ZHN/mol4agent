@@ -93,6 +93,9 @@ function residueLine(residue: InspectResidue): string {
 export function formatInspectResult(result: InspectResult): string {
   const lines: string[] = [`<inspect target="${result.target}" detail="${result.detail}">`]
   lines.push(`atoms: ${result.atoms}, residues: ${result.residues}, chains: ${result.chains}, models: ${result.models}`)
+  if (result.model !== undefined && result.modelCount !== undefined) {
+    lines.push(`model: ${result.model} / ${result.modelCount} (zero-based index ${result.model}; ${result.model + 1} / ${result.modelCount})`)
+  }
   if (result.selection !== undefined) lines.push(selectionLine('selection', result.selection))
   if (result.focus !== undefined) lines.push(selectionLine('focus', result.focus))
 

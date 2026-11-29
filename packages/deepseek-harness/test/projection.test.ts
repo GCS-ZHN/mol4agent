@@ -14,7 +14,7 @@ const init = (): State => definition.init({ cwd: CWD } as never)
 const key = (name: string): string => canonicalTabPath(resolve(CWD, name))
 
 test('is versioned for the per-tab schema', () => {
-  assert.equal(definition.stateVersion, 8)
+  assert.equal(definition.stateVersion, 9)
 })
 
 function call(name: string, args: Record<string, unknown>, callId: string) {
@@ -34,6 +34,7 @@ test('keys tabs with the canonical / spelling for a native absolute path', () =>
   assert.deepEqual(Object.keys(state.tabs), [key('a.pdb')])
   assert.equal(state.active, key('a.pdb'))
   assert.equal(key('a.pdb').includes('\\'), false)
+  assert.equal(state.tabs[key('a.pdb')]?.model, 0)
 })
 
 test('keeps independent scenes and commands per tab', () => {
@@ -237,6 +238,29 @@ test('adds, aligns, lists, and removes structures in one tab scene', () => {
   const remove = state.tabs[tab]?.commands.at(-1)
   if (remove?.op !== 'remove-structure') assert.fail('expected a remove-structure command')
   assert.equal(remove.structureId, 'target')
+})
+
+test('folds mol_open model and mol_model into the scene command log', () => {
+  let state = init()
+  state = definition.apply(state, call('mol_open', { path: '1d3z.pdb', model: 4 }, 'open'))
+  const tab = key('1d3z.pdb')
+  assert.equal(state.tabs[tab]?.model, 4)
+
+  state = definition.apply(state, call('mol_model', { structureId: 'structure', model: 7 }, 'model'))
+  const command = state.tabs[tab]?.commands.at(-1)
+  if (command?.op !== 'model') assert.fail('expected a model command')
+  assert.equal(command.structureId, 'structure')
+  assert.equal(command.model, 7)
+  assert.deepEqual(state.pendingModels['model'], {
+    callId: 'model',
+    path: tab,
+    commandIndex: 1,
+    structureId: 'structure',
+    model: 7,
+  })
+
+  state = definition.apply(state, result('model'))
+  assert.equal(state.pendingModels['model'], undefined)
 })
 
 test('rejects duplicate, malformed, or unknown structure ids in the projection', () => {

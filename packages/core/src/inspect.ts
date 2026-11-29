@@ -41,6 +41,8 @@ export interface InspectInput {
   /** Distinct chain ids inside the target. */
   readonly chains: readonly string[]
   readonly models: number
+  readonly model?: number
+  readonly modelCount?: number
   readonly records: readonly ResidueRecord[]
   readonly styles: readonly InspectStyle[]
   /** Effective look of the target; omitted for an empty target. */
@@ -191,6 +193,8 @@ export function buildInspectResult(input: InspectInput): InspectResult {
     residues: ordered.length,
     chains: input.chains.length,
     models: input.models,
+    ...(input.model === undefined ? {} : { model: input.model }),
+    ...(input.modelCount === undefined ? {} : { modelCount: input.modelCount }),
     counts: countCompIds(ordered),
     ...(rows === undefined ? {} : { residueRows: rows.map(record => residueRow(record, withAtoms)) }),
     styles: input.styles,

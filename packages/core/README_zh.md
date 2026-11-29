@@ -103,8 +103,8 @@ viewer.dispose()
 
 | 方法 | 签名 | 含义 |
 |---|---|---|
-| `load` | `(data: StructureData, options?: { preset?: string; id?: string }) => Promise<StructureSummary>` | 替换整个场景，并清空旧结构、component 和测量。文本 format 以字节传入时会做 UTF-8 解码；`binary` 会被尊重。`preset` 默认 `default`；内置值有 `default`、`auto`、`illustrative`、`atomic-detail`、`polymer-and-ligand`，也可以传适配包注册的自定义 preset 名。`id` 默认 `structure`。 |
-| `addStructure` | `(data: StructureData, options?: { preset?: string; id?: string }) => Promise<LoadedStructure>` | 向当前场景追加结构，不清空已有结构。id 必须唯一；省略时为 `structure-2`、`structure-3`…… |
+| `load` | `(data: StructureData, options?: { preset?: string; id?: string; model?: number }) => Promise<StructureSummary>` | 替换整个场景，并清空旧结构、component 和测量。文本 format 以字节传入时会做 UTF-8 解码；`binary` 会被尊重。`preset` 默认 `default`；内置值有 `default`、`auto`、`illustrative`、`atomic-detail`、`polymer-and-ligand`，也可以传适配包注册的自定义 preset 名。`id` 默认 `structure`。 |
+| `addStructure` | `(data: StructureData, options?: { preset?: string; id?: string; model?: number }) => Promise<LoadedStructure>` | 向当前场景追加结构，不清空已有结构。id 必须唯一；省略时为 `structure-2`、`structure-3`…… |
 | `removeStructure` | `(id: string) => Promise<void>` | 移除一个结构及其 component |
 | `listStructures` | `() => readonly LoadedStructure[]` | 按加载顺序列出场景中的结构 |
 | `summary` | `() => StructureSummary \| undefined` | 当前结构的摘要（若已加载） |
@@ -355,6 +355,27 @@ emissive / substance，以及基于 script 的 overpaint 图层，暂未解析�
 没有加载结构时 `inspect` 抛 `Mol4AgentError`（`NO_STRUCTURE`）；空选择或空
 focus 是合法的空结果。低分辨率的粗粒化（sphere/gaussian）unit 没有原子层级，
 不会列出。
+
+## 模型与帧
+
+多 model 的 PDB/mmCIF 是一个结构带多个 trajectory frame。当前显示的是
+`ms-plugin.model-from-trajectory` 的零基 `modelIndex`，不是独立结构；切换只改变
+依赖 model 的坐标，表示、颜色、可见性、镜头、测量和 tab 都保持不变。
+
+```ts
+const position = await viewer.setModel('structure', 4)
+// { model: 4, modelCount: 10 }
+```
+
+`load(..., { model })` 与 `addStructure(..., { model })` 可直接选择初始 model。
+`model` command 等价且可重放：
+
+```ts
+await viewer.execute({ op: 'model', structureId: 'structure', model: 7 })
+```
+
+`mol_inspect` 会回报当前 `model` 与 `modelCount`；`mol_info` 仍报告整个文件的
+`modelCount` 和原子数。切换 model 不会创建第二个结构，也不会创建 snapshot。
 
 ## 会话（`.molx`）
 

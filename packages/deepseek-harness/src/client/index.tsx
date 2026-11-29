@@ -98,6 +98,17 @@ export function apply(ctx: Context): void {
         )
         if (!result.ok) throw new Error(`${result.error.code}: ${result.error.message}`)
       },
+
+      deliverModelResult: async (callId: string, payload: unknown): Promise<void> => {
+        const encoded = encodeURIComponent(JSON.stringify(payload))
+        const result = await ctx.remote.commands.execute(
+          sessionId,
+          `/mol4agent_model_result ${callId} ${encoded}`,
+          [],
+          new AbortController().signal,
+        )
+        if (!result.ok) throw new Error(`${result.error.code}: ${result.error.message}`)
+      },
       deliverTmScore: async (callId: string, answer: MolTmScoreAnswer): Promise<void> => {
         const encoded = encodeURIComponent(JSON.stringify(answer))
         const result = await ctx.remote.commands.execute(
