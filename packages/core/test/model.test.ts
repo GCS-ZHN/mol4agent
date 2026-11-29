@@ -17,16 +17,15 @@ import { extractResidues } from '../src/inspect-mol.ts'
 import { modelPositionOf, setStructureModel } from '../src/model.ts'
 import { tagStructure } from '../src/session.ts'
 
-const fixture = readFileSync(new URL('../../../fixtures/1crn-2models.pdb', import.meta.url), 'utf8')
-
-async function pluginWithModels(): Promise<{ plugin: PluginContext; cellRef: string }> {
+async function pluginWithFixture(name: string): Promise<{ plugin: PluginContext; cellRef: string }> {
   const plugin = new PluginContext(DefaultPluginSpec())
   await plugin.init()
-  const data = await plugin.builders.data.rawData({ data: fixture, label: '1crn-2models.pdb' })
+  const fixture = readFileSync(new URL(`../../../fixtures/${name}`, import.meta.url), 'utf8')
+  const data = await plugin.builders.data.rawData({ data: fixture, label: name })
   const trajectory = await plugin.builders.structure.parseTrajectory(data as never, 'pdb')
   const preset = await plugin.builders.structure.hierarchy.applyPreset(trajectory, 'default')
   const cellRef = preset.structure.cell.transform.ref
-  await tagStructure(plugin, cellRef, 'structure', 'pdb', '1crn-2models.pdb')
+  await tagStructure(plugin, cellRef, 'structure', 'pdb', name)
   return { plugin, cellRef }
 }
 
@@ -46,7 +45,7 @@ function representationCount(plugin: PluginContext): number {
 }
 
 test('switching a model changes coordinates but keeps representations', async t => {
-  const { plugin, cellRef } = await pluginWithModels()
+  const { plugin, cellRef } = await pluginWithFixture('1crn-2models.pdb')
   t.after(() => plugin.dispose())
 
   assert.deepEqual(modelPositionOf(plugin, cellRef), { model: 0, modelCount: 2 })
@@ -70,7 +69,7 @@ test('switching a model changes coordinates but keeps representations', async t 
 })
 
 test('model switching rejects an out-of-range index', async t => {
-  const { plugin, cellRef } = await pluginWithModels()
+  const { plugin, cellRef } = await pluginWithFixture('1crn-2models.pdb')
   t.after(() => plugin.dispose())
   await assert.rejects(
     () => setStructureModel(plugin, cellRef, 2),
@@ -78,4 +77,17 @@ test('model switching rejects an out-of-range index', async t => {
       && error.code === 'INVALID_COMMAND'
       && /0-1/u.test(error.message),
   )
+})
+
+
+test('the 1D3Z fixture exposes ten models', async t => {
+  const { plugin, cellRef } = await pluginWithFixture('1d3z.pdb')
+  t.after(() => plugin.dispose())
+
+  assert.deepEqual(modelPositionOf(plugin, cellRef), { model: 0, modelCount: 10 })
+  const moved = await setStructureModel(plugin, cellRef, 4)
+  assert.deepEqual(moved, { model: 4, modelCount: 10 })
+  const inspected = inspectViewer(plugin, { target: { kind: 'all' }, detail: 'summary' })
+  assert.equal(inspected.model, 4)
+  assert.equal(inspected.modelCount, 10)
 })
