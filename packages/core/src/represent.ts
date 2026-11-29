@@ -74,6 +74,12 @@ export async function applyRepresentation(
   }
   const colorParams = resolvedColor === undefined ? undefined : { value: resolvedColor }
   const colorSuffix = resolvedColor === undefined ? '' : ` ${formatColor(resolvedColor)}`
+  // Mol* 5.x has no native "licorice" provider. Expose it as the stick-like
+  // form of ball-and-stick: bonds stay full-size, atom spheres shrink to a
+  // point. Falling back through the registry would silently draw cartoon.
+  const stick = style.type === 'licorice'
+  const representationType = stick ? 'ball-and-stick' : style.type
+  const typeParams = stick ? { sizeFactor: 0.3, visuals: ['intra-bond', 'inter-bond'] } : undefined
 
   const structures = scopedStructures ?? plugin.managers.structure.hierarchy.current.structures
   if (structures.length === 0) {
@@ -133,8 +139,9 @@ export async function applyRepresentation(
       // removed from the existing components above, so this fresh component
       // still leaves exactly one representation over the target.
       const rep = await plugin.builders.structure.representation.addRepresentation(component as never, {
-        type: (style.type ?? 'ball-and-stick') as never,
+        type: (representationType ?? 'ball-and-stick') as never,
         color: (style.color ?? 'uniform') as never,
+        ...(typeParams === undefined ? {} : { typeParams: typeParams as never }),
         ...(colorParams === undefined ? {} : { colorParams: colorParams as never }),
       })
       if (rep !== undefined) targeted += 1
@@ -190,8 +197,9 @@ export async function applyRepresentation(
       )
       if (component === undefined) continue
       const rep = await plugin.builders.structure.representation.addRepresentation(component as never, {
-        type: (style.type ?? 'cartoon') as never,
+        type: (representationType ?? 'cartoon') as never,
         color: (style.color ?? 'chain-id') as never,
+        ...(typeParams === undefined ? {} : { typeParams: typeParams as never }),
         ...(colorParams === undefined ? {} : { colorParams: colorParams as never }),
       })
       if (rep !== undefined) added += 1
