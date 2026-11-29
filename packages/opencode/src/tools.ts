@@ -96,7 +96,10 @@ export const INSPECT_TARGET_SCHEMA = {
 
 /** JSON Schema fields for the style parameters shared by mol_open/mol_style. */
 export const STYLE_SCHEMA = {
-  type: { enum: REPRESENTATION_TYPES },
+  type: {
+    enum: REPRESENTATION_TYPES,
+    description: 'Representation type; licorice means bond-only sticks, ball-and-stick shows spheres plus sticks.',
+  },
   color: { enum: COLOR_THEMES },
   colorParams: {
     type: 'object',

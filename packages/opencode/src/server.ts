@@ -1077,6 +1077,7 @@ export default Plugin.define({
         description:
           'Change the representation or color theme of an open structure. Replaces the current '
           + 'representations by default; pass replace:false to keep them and overlay the new style. '
+          + 'Representation type `licorice` means bond-only sticks; `ball-and-stick` shows spheres plus sticks. '
           + 'target narrows only the part the new representation covers. Pass `tab` '
           + '(the path mol_open returned) to target a specific open structure; defaults to the active one.',
         input: {

@@ -136,6 +136,7 @@ Then style each returned range:
 ## Notes
 
 - Paths may be absolute or relative to the workspace.
+- Representation `licorice` is bond-only sticks; `ball-and-stick` shows spheres plus sticks. Mol* has no separate `stick` type, so map a request for sticks to `licorice`.
 - `mol_fetch` saves uncompressed files, so the target suffix must match the
   source format (`.pdb`, `.cif`, `.bcif`, or `.sdf`); a `.gz` target is
   rejected. A directory target uses the source file name.

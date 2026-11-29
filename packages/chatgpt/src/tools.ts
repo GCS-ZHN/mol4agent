@@ -142,7 +142,7 @@ const colorParamsSchema = z.object({
 
 const styleFields = {
   type: z.enum(REPRESENTATION_TYPES).optional()
-    .describe('Representation type. Defaults to cartoon when no style is given.'),
+    .describe('Representation type. `licorice` means bond-only sticks; `ball-and-stick` shows spheres plus sticks. Defaults to cartoon when no style is given.'),
   color: z.enum(COLOR_THEMES).optional()
     .describe('Color theme. Defaults to chain-id when no style is given.'),
   colorParams: colorParamsSchema.optional()
