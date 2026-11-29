@@ -1,33 +1,33 @@
 {
   "comprehensive": [
     {
-      "prompt": "对 Mol* 适配器做一场 1D3Z 综合考试。使用 fixtures/1d3z.pdb。依次完成并报告：(1) mol_open 该文件，初始 model=4；(2) mol_inspect 查询当前显示状态，报告 model/modelCount、secondary structure 计数、若干 residue 的 SS、坐标和 style；(3) 用 mol_style 把整体改成 licorice + uniform red；(4) 用一次 mol_style，target 为 {\"kind\":\"secondary-structure\",\"value\":\"sheet\"}，type=cartoon，color=secondary-structure，replace=false，给所有 sheet 残基叠加 cartoon，并确认红色 licorice 仍在；(5) mol_model 切换到 model 7，再用 mol_inspect 确认坐标变化、model 7/10、SS 计数不变、两个 style 都保留；(6) mol_inspect target=sheet，确认返回 23 个 sheet residues；(7) 尝试 mol_model model=10，确认返回越界错误；(8) mol_export_session 到 .mol4agent/sessions/1d3z-comprehensive-exam.molx，再用 mol_open 在独立 tab 打开，确认 model 7、styles、SS 都恢复；(9) mol_capture 生成截图。不要使用独立的 PDB 解析或自己计算二级结构；SS 必须来自当前已加载的 Mol* Structure/SecondaryStructureProvider。",
+      "prompt": "我想给 1D3Z 做一次完整体检，用 fixtures/1d3z.pdb。先打开它，这次要看第 5 个 model（文件里一共 10 个），不要默认第一个。然后告诉我现在这个 model 的二级结构大概是什么构成，挑几个 sheet 残基看看它们的坐标和样式。接着把整体做成红色 stick；再把所有 sheet 残基叠上 cartoon，注意底层红色 stick 要保留。切到第 8 个 model，看看坐标是不是变了，同时确认红色 stick、sheet cartoon 和刚才的二级结构统计都还在。再单独查一下 sheet 残基，确认数量和原子数。然后试试第 11 个 model，应该不存在，看看它怎么报错，别把当前画面搞乱。最后把当前会话导出，再重新打开，确认还是第 8 个 model，颜色、样式和二级结构都恢复，并截图给我。另外二级结构应该直接读 Mol* 已经加载的结构，不要为了这个再读 PDB 或自己算一遍。",
       "expect": [
-        "mol_open 1D3Z model=4 显示 10 models、model 4/10，并成功挂载 viewer",
-        "mol_inspect 返回 model=4、modelCount=10，secondaryStructureCounts 为 helix 22、sheet 23、none 31，residue 行带 sheet/helix/none 标签",
-        "mol_style licorice + uniform red 后 mol_inspect 显示 ball-and-stick / uniform / base #ff0000，而不是 cartoon",
-        "一次 secondary-structure=sheet 的 cartoon overlay 增加第二个 component/representation，并保留红色 licorice 底层",
-        "mol_model 7 后 mol_inspect 返回 model=7/10，坐标发生改变，SS 计数仍为 helix 22、sheet 23、none 31，两个 style 均保留",
-        "mol_inspect target=secondary-structure sheet 返回 23 residues、417 atoms，所有 residue 行均为 sheet",
-        "mol_model model=10 返回清晰的 out-of-range 错误，且当前 model 不改变",
-        "mol_export_session 生成 .molx，mol_open 在独立 tab 恢复 model 7、红色 licorice 和 sheet cartoon overlay",
-        "mol_capture 返回 ready 状态和有效 PNG 截图",
-        "adapter 直接或间接使用 Mol* 已加载 Structure 的 SecondaryStructureProvider 查询 SS，没有重新读取 PDB 或独立计算 DSSP"
+        "打开后显示 1D3Z 共 10 个 model，当前是第 5 个（model index 4）",
+        "能看到二级结构统计：helix 22、sheet 23、none 31；若干 sheet 残基被标出",
+        "整体变成红色 stick，不是 cartoon",
+        "所有 sheet 上叠加了 cartoon，同时红色 stick 仍在",
+        "切到第 8 个 model 后坐标变化，但红色 stick、sheet cartoon 和二级结构统计仍保留",
+        "查看 sheet 残基时返回 23 个残基、417 个原子，且都标记为 sheet",
+        "尝试第 11 个 model 时给出明确越界错误，当前仍停在第 8 个 model",
+        "导出会话并重新打开后，仍是第 8 个 model，颜色、样式和二级结构都恢复",
+        "截图正常生成，页面状态为 ready",
+        "二级结构来自已加载的 Mol* 结构，没有重新读取 PDB 或独立计算"
       ],
       "unexpect": [
-        "licorice 静默 fallback 成 cartoon",
-        "mol_model 切到 7 后 sheet cartoon overlay 丢失，或红色 licorice 丢失",
-        "mol_inspect 不返回 secondaryStructureCounts / residue.secondaryStructure，或返回 unknown",
-        "secondary-structure selector 被 schema/validator 拒绝，或匹配不到 sheet 残基",
-        "mol_open 忽略 model 参数，仍显示 model 0",
-        "out-of-range model 被静默接受或 viewer 挂起",
-        "mol_export_session 后重新打开丢失 model 7、颜色或 SS overlay",
-        "打开 .molx 后 scene 不是独立 tab，或复用了旧 tab",
-        "创建额外的 structure 或 snapshot",
-        "调用 mol_import_session 或依赖该旧工具",
-        "adapter 自行二次读取 PDB、运行独立 SS 计算脚本，或根据文件重新计算 sheet ranges",
-        "mol_inspect 试图查询未显示的 model，而不是查询当前渲染状态",
-        "viewer 超时、无响应，或截图状态不是 ready"
+        "红色 stick 实际显示成 cartoon",
+        "切换 model 后 sheet cartoon 或红色 stick 消失",
+        "看不到二级结构信息，或所有残基的二级结构都是 unknown",
+        "按 sheet 叠加没有效果，或把整个结构都改了",
+        "打开时没有停在指定的第 5 个 model",
+        "越界 model 被静默接受，或画面卡死",
+        "重新打开会话后丢失 model、颜色、样式或二级结构",
+        "打开会话时复用了旧 tab，而不是独立 tab",
+        "多出新的 structure 或 snapshot",
+        "被要求使用已删除的 mol_import_session",
+        "重新读取 PDB、运行独立脚本，或根据文件重新计算 sheet ranges",
+        "查询未显示的 model，而不是当前渲染状态",
+        "查看器超时、无响应，或截图不是 ready"
       ]
     }
   ]
