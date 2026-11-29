@@ -12,7 +12,9 @@ import {
   escapeAttribute,
   formatAlignment,
   formatInterface,
+  formatModelSwitch,
   formatTmScore,
+  modelIndexOf,
   resolvedColorOf,
   styleOf,
   summarizeSafely,
@@ -121,6 +123,24 @@ test('describeSelector covers each selector shape', () => {
   assert.equal(describeSelector({ kind: 'residues', start: 1, end: 9 }), 'residues 1-9')
   assert.equal(describeSelector({ kind: 'residues', chain: 'B', start: 1, end: 9 }), 'residues B1-9')
   assert.equal(describeSelector({ kind: 'comp', compId: 'ATP' }), 'residues named ATP')
+  assert.equal(describeSelector({ kind: 'secondary-structure', value: 'sheet' }), 'beta sheet residues')
+  assert.equal(describeSelector({ kind: 'secondary-structure', value: 'helix' }), 'helix residues')
+})
+
+test('modelIndexOf accepts only zero-based non-negative integers', () => {
+  assert.equal(modelIndexOf(0), 0)
+  assert.equal(modelIndexOf(9), 9)
+  assert.throws(() => modelIndexOf(undefined), /non-negative integer/u)
+  assert.throws(() => modelIndexOf(-1), /non-negative integer/u)
+  assert.throws(() => modelIndexOf(1.5), /non-negative integer/u)
+  assert.throws(() => modelIndexOf('4'), /non-negative integer/u)
+})
+
+test('formatModelSwitch reports the zero-based index and count', () => {
+  const text = formatModelSwitch('structure', 4, 10)
+  assert.match(text, /Switched structure to model index 4/u)
+  assert.match(text, /\(5 \/ 10, zero-based index 4\)/u)
+  assert.match(text, /mol_inspect/u)
 })
 
 test('describeFile summarizes a PDB without dumping atoms', () => {

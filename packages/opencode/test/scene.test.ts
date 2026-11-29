@@ -47,6 +47,22 @@ test('push targets a specific tab', () => {
   assert.equal(store.snapshot('ses', b.path)?.commands.length, 0)
 })
 
+test('open records the initial model and keeps it across later commands', () => {
+  const store = new SceneStore()
+  const scene = store.open('ses', {
+    path: '/a.pdb',
+    label: 'a.pdb',
+    format: 'pdb',
+    bytes: PDB,
+    commands: [],
+    model: 4,
+  })
+  assert.equal(scene.model, 4)
+  store.push('ses', null, { op: 'model', structureId: 'structure', model: 7 })
+  assert.equal(store.snapshot('ses', null)?.model, 4, 'the initial model stays the load-time value')
+  assert.deepEqual(store.snapshot('ses', null)?.commands.at(-1), { op: 'model', structureId: 'structure', model: 7 })
+})
+
 test('fetch returns base64 bytes', () => {
   const store = new SceneStore()
   const a = open(store, 'ses', '/a.pdb')

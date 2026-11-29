@@ -48,6 +48,12 @@ export interface StructurePoolOptions {
     commandIndex: number,
     result: CommandResult,
   ) => void
+  readonly onModelResult: (
+    sessionID: string,
+    sceneId: string,
+    commandIndex: number,
+    result: CommandResult,
+  ) => void
 }
 
 export class StructurePool {
@@ -109,6 +115,8 @@ export class StructurePool {
           onViewer: this.options.onViewer,
           onAlignResult: (sceneId: string, commandIndex: number, result: CommandResult) =>
             this.options.onAlignResult(sessionID, sceneId, commandIndex, result),
+          onModelResult: (sceneId: string, commandIndex: number, result: CommandResult) =>
+            this.options.onModelResult(sessionID, sceneId, commandIndex, result),
         })
         if (viewer instanceof Node) host.appendChild(viewer)
         return disposeRoot

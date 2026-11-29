@@ -46,3 +46,19 @@ test('rejects an invalid structureId', () => {
   assert.throws(() => normalizeSelector({ kind: 'all', structureId: 'bad id' }), /structureId/u)
   assert.throws(() => normalizeSelector({ kind: 'all', structureId: 42 }), /structureId/u)
 })
+
+test('secondary-structure accepts helix and sheet only', () => {
+  assert.deepEqual(
+    normalizeSelector({ kind: 'secondary-structure', value: 'sheet' }),
+    { kind: 'secondary-structure', value: 'sheet' },
+  )
+  assert.deepEqual(
+    normalizeSelector({ kind: 'secondary-structure', value: 'helix', structureId: 'pd1' }),
+    { kind: 'secondary-structure', structureId: 'pd1', value: 'helix' },
+  )
+  assert.throws(
+    () => normalizeSelector({ kind: 'secondary-structure', value: 'turn' }),
+    /must be "helix" or "sheet"/u,
+  )
+  assert.throws(() => normalizeSelector({ kind: 'secondary-structure' }), /must be "helix" or "sheet"/u)
+})

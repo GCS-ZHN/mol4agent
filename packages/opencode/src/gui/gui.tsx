@@ -32,6 +32,7 @@ import type { InspectRequest, TmScoreRequest } from '@gcszhn/mol4agent-core/prot
 import { bytesToBase64 } from '../base64.ts'
 import { Mol4Agent } from '../rpc.ts'
 import { MOLECULAR_HREF, basenameOf, hrefToPath, isPathLike, isRemoteLink } from './links.ts'
+import { modelPositionOfData } from '../model.ts'
 import { captureDecision, mergeScenes, missingPaths, routeSceneEvent, selectScene } from './routing.ts'
 import { StructureGroup, StructurePool } from './structure-group.ts'
 import { type FetchedScene, type FetchedSession, type SceneInfo } from './viewer.tsx'
@@ -238,6 +239,27 @@ export default Plugin.define({
           : { sceneId, commandIndex, ok: false, message: result.message }
         void rpc.deliverAlign(payload, optionsOf(session)).catch(reason => {
           console.warn('[mol4agent] could not deliver alignment metrics', reason)
+        })
+      },
+      onModelResult: (sessionID: string, sceneId: string, commandIndex: number, result) => {
+        const session = sessionOf(sessionID)
+        if (session === undefined) return
+        const rpc = rpcOf(session)
+        if (result.ok) {
+          const position = modelPositionOfData(result.data)
+          const payload = position === undefined
+            ? { sceneId, commandIndex, ok: false, message: 'the viewer returned no model information' }
+            : { sceneId, commandIndex, ok: true, ...position }
+          void rpc.deliverModel(payload, optionsOf(session)).catch(reason => {
+            console.warn('[mol4agent] could not deliver the model change', reason)
+          })
+          return
+        }
+        void rpc.deliverModel(
+          { sceneId, commandIndex, ok: false, message: result.message },
+          optionsOf(session),
+        ).catch(reason => {
+          console.warn('[mol4agent] could not deliver the model change failure', reason)
         })
       },
     })

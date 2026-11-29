@@ -145,11 +145,15 @@ test('openPath fails clearly when the session workspace is unknown', async () =>
 
 interface SceneSnapshot {
   revision: number
+  sceneId: string
+  model?: number
   commands: Array<{
     op: string
     style?: { colorParams?: { value?: unknown } }
     target?: unknown
     replace?: boolean
+    structureId?: string
+    model?: number
   }>
 }
 
@@ -344,6 +348,7 @@ test('deliverInspect rejects a malformed answer and keeps the query pending', as
 
 const PD_L1 = fileURLToPath(new URL('../../../fixtures/7czd.pdb', import.meta.url))
 const PD_1 = fileURLToPath(new URL('../../../fixtures/4zqk.pdb', import.meta.url))
+const TWO_MODELS = fileURLToPath(new URL('../../../fixtures/1crn-2models.pdb', import.meta.url))
 
 test('mol_add_structure and mol_list_structures expose a second structure', async () => {
   const cwd = await workspace()
@@ -403,6 +408,155 @@ test('mol_align appends a scoped command and waits for the viewer metrics', asyn
   const result = await call
   assert.match(result.content, /TM-score 0\.8800\/0.9500/u)
   assert.match(result.content, /115 aligned residues/u)
+})
+
+test('mol_open selects an initial model and rejects an out-of-range index', async () => {
+  const cwd = await workspace()
+  const harness = await startHarness(cwd)
+  const open = harness.tools.get('mol_open')
+  assert.ok(open !== undefined)
+  const context = { sessionID: 'session-open-model', signal: new AbortController().signal }
+
+  const opened = await open.execute({ path: TWO_MODELS, model: 1 }, context)
+  assert.match(opened.content, /Model index 1 selected \(zero-based\)/u)
+  const scene = sceneStore().snapshot('session-open-model', null)
+  assert.equal(scene?.model, 1)
+  assert.equal(scene?.commands[0]?.op, 'represent')
+
+  await assert.rejects(
+    open.execute({ path: TWO_MODELS, model: 2 }, context),
+    /model index 2 is out of range; 1crn-2models\.pdb has 2 models \(0-1\)/u,
+  )
+  await assert.rejects(
+    open.execute({ path: TWO_MODELS, model: -1 }, context),
+    /model must be a non-negative integer/u,
+  )
+  await assert.rejects(
+    open.execute({ path: TWO_MODELS, model: 1.5 }, context),
+    /model must be a non-negative integer/u,
+  )
+})
+
+test('mol_model appends a replayable command and waits for the viewer result', async () => {
+  const cwd = await workspace()
+  const harness = await startHarness(cwd)
+  const open = harness.tools.get('mol_open')
+  const model = harness.tools.get('mol_model')
+  assert.ok(open !== undefined && model !== undefined, 'mol_model was not registered')
+  const context = { sessionID: 'session-model', signal: new AbortController().signal }
+  await open.execute({ path: TWO_MODELS }, context)
+
+  const call = model.execute({ model: 1 }, context)
+  const scene = sceneStore().snapshot('session-model', null)
+  assert.ok(scene !== null)
+  const index = scene.commands.findIndex(command => command.op === 'model')
+  assert.ok(index >= 0)
+  assert.deepEqual(scene.commands[index], { op: 'model', structureId: 'structure', model: 1 })
+  const delivered = await harness.handlers.deliverModel!({
+    sceneId: scene.sceneId,
+    commandIndex: index,
+    ok: true,
+    model: 1,
+    modelCount: 2,
+  })
+  assert.deepEqual(delivered, { ok: true })
+  const result = await call
+  assert.match(result.content, /Switched structure to model index 1/u)
+  assert.match(result.content, /\(2 \/ 2, zero-based index 1\)/u)
+})
+
+test('mol_model reports a viewer range failure without changing the scene', async () => {
+  const cwd = await workspace()
+  const harness = await startHarness(cwd)
+  const open = harness.tools.get('mol_open')
+  const model = harness.tools.get('mol_model')
+  assert.ok(open !== undefined && model !== undefined)
+  const context = { sessionID: 'session-model-fail', signal: new AbortController().signal }
+  await open.execute({ path: TWO_MODELS, model: 1 }, context)
+
+  const call = model.execute({ model: 9 }, context)
+  const scene = sceneStore().snapshot('session-model-fail', null)
+  assert.ok(scene !== null)
+  const index = scene.commands.map(command => command.op).lastIndexOf('model')
+  await harness.handlers.deliverModel!({
+    sceneId: scene.sceneId,
+    commandIndex: index,
+    ok: false,
+    message: 'model index 9 is out of range; 1crn-2models.pdb has 2 models (0-1)',
+  })
+  await assert.rejects(call, /model index 9 is out of range/u)
+  const after = sceneStore().snapshot('session-model-fail', null)
+  assert.equal(after?.model, 1, 'the initial model is untouched by a failed switch')
+})
+
+test('mol_model validates its structure and model before queueing', async () => {
+  const cwd = await workspace()
+  const harness = await startHarness(cwd)
+  const open = harness.tools.get('mol_open')
+  const model = harness.tools.get('mol_model')
+  assert.ok(open !== undefined && model !== undefined)
+  const context = { sessionID: 'session-model-bad', signal: new AbortController().signal }
+  await open.execute({ path: TWO_MODELS }, context)
+  await assert.rejects(model.execute({ structureId: 'missing', model: 1 }, context), /no active structure with id "missing"/u)
+  await assert.rejects(model.execute({ model: -1 }, context), /model must be a non-negative integer/u)
+  await assert.rejects(model.execute({ model: 1.5 }, context), /model must be a non-negative integer/u)
+  const scene = sceneStore().snapshot('session-model-bad', null)
+  assert.equal(scene?.commands.some(command => command.op === 'model'), false, 'invalid calls append no command')
+})
+
+test('secondary-structure selectors reach styles and inspections', async () => {
+  const cwd = await workspace()
+  const harness = await startHarness(cwd)
+  const open = harness.tools.get('mol_open')
+  const style = harness.tools.get('mol_style')
+  const inspect = harness.tools.get('mol_inspect')
+  assert.ok(open !== undefined && style !== undefined && inspect !== undefined)
+  const context = { sessionID: 'session-ss', signal: new AbortController().signal }
+  await open.execute({ path: 'example/1crn.pdb' }, context)
+
+  const styled = await style.execute({
+    type: 'cartoon',
+    replace: false,
+    target: { kind: 'secondary-structure', value: 'sheet' },
+  }, context)
+  assert.match(styled.content, /Applied cartoon \/ chain-id \(overlaid\) to beta sheet residues/u)
+  const command = sceneStore().snapshot('session-ss', null)?.commands.at(-1)
+  assert.deepEqual(command?.target, { kind: 'secondary-structure', value: 'sheet' })
+  assert.equal(command?.replace, false)
+
+  await assert.rejects(
+    style.execute({ target: { kind: 'secondary-structure', value: 'turn' } }, context),
+    /must be "helix" or "sheet"/u,
+  )
+
+  const call = inspect.execute({
+    target: { kind: 'secondary-structure', value: 'sheet' },
+    detail: 'residues',
+  }, context)
+  const pending = (await harness.handlers.pendingInspections!({ sessionID: 'session-ss' })) as {
+    inspections: Array<{ inspectId: string; target?: unknown }>
+  }
+  assert.deepEqual(pending.inspections[0]?.target, { kind: 'secondary-structure', value: 'sheet' })
+  await harness.handlers.deliverInspect!({
+    inspectId: pending.inspections[0]!.inspectId,
+    ok: true,
+    result: {
+      ...INSPECT_RESULT,
+      target: 'beta sheet residues',
+      detail: 'residues',
+      model: 0,
+      modelCount: 10,
+      secondaryStructureCounts: { sheet: 23 },
+      residueRows: [{
+        chain: 'A', seqId: 4, labelSeqId: 4, compId: 'ILE', kind: 'polymer',
+        secondaryStructure: 'sheet', atoms: 8, x: 1, y: 2, z: 3,
+      }],
+    },
+  })
+  const result = await call
+  assert.match(result.content, /model: 0 \/ 10/u)
+  assert.match(result.content, /secondary structure: sheet 23/u)
+  assert.match(result.content, /- A4 ILE \(polymer, sheet\): 8 atoms/u)
 })
 
 test('mol_tmscore queues a read-only query and formats the answer', async () => {

@@ -9,9 +9,11 @@
 - **agent 操作同一页面**：`mol_style` / `mol_select` / `mol_focus` / `mol_measure`
   修改打开的页面；`mol_info` / `mol_interface` 无需打开 viewer 即可摘要。
 - **实时状态查询**：`mol_inspect` 直接读取运行中的 Mol* 页面当前显示的内容
-  （残基/原子、坐标、按 component 的计数、表示、base/visible 颜色与 selection
-  overlay 颜色），包括人在 Mol* 面板里点击或改样式产生的变化。只读：不解析
-  文件，也不改变场景。
+  （残基/原子、坐标、按 component 的计数、当前零基 model 与帧总数、Mol* 二级结构、
+  表示、base/visible 颜色与 selection overlay 颜色），包括人在 Mol* 面板里点击或
+  改样式产生的变化。只读：不解析文件、不重新计算 DSSP，也不改变场景。
+- **多 model 结构**：`mol_open model` 选择初始帧，`mol_model` 切换零基帧，表示、
+  颜色、相机、测量与二级结构 overlay 都保留。
 - **多结构场景**：`mol_add_structure` 在同一个标签里追加结构；selector 支持
   `structureId`；`mol_list_structures` / `mol_remove_structure` 管理它们。
 - **对齐与 TM-score**：`mol_align` 用 TM-align 或序列对齐把一个结构叠到另一个；
@@ -104,11 +106,12 @@ Mol* 面板依赖**桌面端的本地 GUI 插件宿主**。`opencode serve` 提�
 | 工具 | 行为 |
 |---|---|
 | `mol_info` | 摘要链、残基、原子、配体；不打开 viewer |
-| `mol_inspect` | 读取实时 viewer：总数、按 component 计数、残基行或带坐标的原子行；表示的 base/visible 颜色；selection/focus 分组与 overlay。`target` 接受任意 selector（可带 `structureId`）或 `{"kind":"selection"}` / `{"kind":"focus"}`；`detail` 为 `summary`（默认）/`residues`/`atoms`；`limit` 限制残基行数（默认 200），但不会截断总数与计数 |
+| `mol_inspect` | 读取实时 viewer：总数、按 component 计数、当前零基 `model`/`modelCount`、Mol* `secondaryStructureCounts` 与逐残基 `secondaryStructure`、残基行或带坐标的原子行；表示的 base/visible 颜色；selection/focus 分组与 overlay。`target` 接受任意 selector（可带 `structureId`，含 `{"kind":"secondary-structure","value":"sheet"}`）或 `{"kind":"selection"}` / `{"kind":"focus"}`；`detail` 为 `summary`（默认）/`residues`/`atoms`；`limit` 限制残基行数（默认 200），但不会截断总数与计数 |
 | `mol_interface` | 寻找两组链之间的界面残基（PDB 类 ATOM 文件） |
 | `mol_fetch` | 下载数据库条目（`entry_id`、`target_path`、`source_db?`）并保存到会话所属 server |
-| `mol_open` | 在侧边栏打开结构或 Mol* 原生 `.molx` 会话并设为活动场景。`.molx` 总会得到独立标签并用 Mol* 原生导入器恢复；结构标签的主结构 id 为 `structure`。 |
+| `mol_open` | 在侧边栏打开结构或 Mol* 原生 `.molx` 会话并设为活动场景。`.molx` 总会得到独立标签并用 Mol* 原生导入器恢复；结构标签的主结构 id 为 `structure`。多 model 结构可用 `model` 指定初始零基帧（默认 0）。 |
 | `mol_add_structure` | 在活动标签追加结构，指定稳定 `id`（默认 `structure-N`）、可选样式与聚焦 |
+| `mol_model` | 把已加载结构（`structureId`，默认 `structure`）切到零基 `model` 帧；保留表示、颜色、相机、测量与二级结构 overlay，并等待 viewer 返回 `model`/`modelCount` |
 | `mol_list_structures` | 列出活动标签里的结构（id、格式、原子/残基数） |
 | `mol_remove_structure` | 按 id 移除结构，不关闭标签 |
 | `mol_align` | 把 `target` 叠到 `reference`（默认 `tm-align`，或 `sequence`），可只用一个 auth chain；返回 RMSD/TM-score |
@@ -146,12 +149,17 @@ selector 与其他适配器使用相同的 JSON 形状，见 [README.md](README.
 ```json
 { "detail": "summary" }
 { "target": { "kind": "ligand" }, "detail": "residues", "limit": 50 }
+{ "target": { "kind": "secondary-structure", "value": "sheet" }, "detail": "residues" }
 { "target": { "kind": "selection" }, "detail": "atoms" }
 { "target": { "kind": "focus" } }
 ```
 
 - `summary`（默认）返回总数、按 component 的计数与样式；计数始终覆盖整个目标，
   默认调用就能回答「有多少水 / Cys」，不受行数预算影响。
+- 只针对一条 trajectory 时还报告当前零基 `model` 与 `modelCount`。
+  `secondaryStructureCounts` 和每个 polymer 残基的 `secondaryStructure` 来自
+  已加载结构上的 Mol* `SecondaryStructureProvider`；适配器不会重读 PDB，也不
+  自行实现 DSSP。
 - `residues` 增加残基行（auth/label 编号与绘制中心）；`atoms` 还列出每个原子的
   坐标，以及格式提供时的 occupancy、B-factor 与 altloc。
 - `styles` 按绘制目标的每个表示报告类型、颜色主题（含参数）、尺寸主题、Mol* 是否
@@ -184,6 +192,34 @@ selector 与其他适配器使用相同的 JSON 形状，见 [README.md](README.
 `mol_align` 是可回放的 `align` 命令：移动 target 并返回 RMSD/TM-score（`sequence`
 只有 RMSD）。`mol_tmscore` 只读，不移动结构。两者都使用 core 的 Mol* TM-align
 与 polymer trace 原子（CA/C4'/P）。
+
+### 多 model 与二级结构
+
+多 model 的 PDB/mmCIF 是**一个结构的多条 trajectory 帧**。用
+`mol_open({ "model": 4 })`（零基，默认 0）选择初始帧，之后用 `mol_model` 切换：
+
+```json
+{ "model": 7 }
+{ "structureId": "structure", "model": 7 }
+```
+
+`mol_model` 追加可回放的 `{ "op": "model", "structureId", "model" }` 命令，并
+等待 GUI 通过 `viewer.execute` 执行后返回 `{ model, modelCount }`。core 修改
+Mol* 的 `modelIndex` cell，所以已有表示、颜色、相机、测量与二级结构 overlay 都
+保留。越界索引由 core 拒绝，当前帧不变，不会被静默接受。
+
+二级结构由附着在已加载结构上的 Mol* provider 读取。`mol_inspect` 报告
+`secondaryStructureCounts` 和逐残基标签；下面的 selector 可一次完成样式/选择/
+聚焦/查询：
+
+```json
+{ "type": "cartoon", "target": { "kind": "secondary-structure", "value": "sheet" }, "replace": false }
+```
+
+表示类型为 `cartoon`、`ball-and-stick`（球 + 键）、`licorice`（纯键 stick）、
+`spacefill`、`line`、`point`、`surface`、`gaussian-surface` 与
+`molecular-surface`。Mol* 没有独立的 `stick` 类型；用户说 stick 时使用
+`licorice`。
 
 ### 数据库来源
 
@@ -286,9 +322,10 @@ pnpm --filter @gcszhn/mol4agent-opencode build
   格式不携带时也没有 `occupancy`/`B-factor`。需要自定义属性的颜色主题可能只返回
   主题名而没有解析后的颜色。`visibleColor` 解析 bundle overpaint 与 selection
   marker；script overpaint、transparency、emissive、substance 尚未解析。
-- `mol_align`/`mol_tmscore` 需要 polymer trace 原子（CA/C4'/P）。多 model/assembly
-  的 PDB 按 Mol* 默认加载（通常是第一个 biological assembly），只这些链可寻址；
-  需要其他 assembly 时请单独追加结构。
+- `mol_align`/`mol_tmscore` 需要 polymer trace 原子（CA/C4'/P）。assembly 的 PDB
+  按 Mol* 默认加载（通常是第一个 biological assembly），只这些链可寻址；需要其他
+  assembly 时请单独追加结构。多 model 文件仍是一个可切换帧的结构
+  （`mol_open model` / `mol_model`），不会产生额外结构。
 - 多结构标签把所有结构加载到一个 Mol* 场景。被移除的结构仍保留在场景日志中，
   以便新挂载的 viewer 回放 `remove-structure`；标签淘汰时才释放数据。
 - GUI 首次挂载时，面板只列出当前 session 已存储的标签；若活动结构的标签不在

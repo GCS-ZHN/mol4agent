@@ -3,6 +3,7 @@ import { test } from 'node:test'
 import type { InspectResult } from '@gcszhn/mol4agent-core/protocol'
 import { formatInspectResult } from '../src/format-inspect.ts'
 import { InspectHub, TmScoreHub, inspectAnswerOf, tmScoreAnswerOf } from '../src/inspect.ts'
+import { ModelHub, modelAnswerOf, modelPositionOfData } from '../src/model.ts'
 import type { SceneSnapshot } from '../src/scene.ts'
 
 const SCENE: SceneSnapshot = {
@@ -191,6 +192,50 @@ test('formats an empty match explicitly', () => {
     residueRows: [],
   }
   assert.match(formatInspectResult(empty), /no residues matched this target/u)
+})
+
+test('formats the current model and Mol* secondary structure', () => {
+  const detailed: InspectResult = {
+    ...result,
+    target: 'whole structure',
+    detail: 'residues',
+    model: 4,
+    modelCount: 10,
+    secondaryStructureCounts: { helix: 22, sheet: 23, none: 31 },
+    residueRows: [
+      { chain: 'A', seqId: 1, labelSeqId: 1, compId: 'MET', kind: 'polymer', secondaryStructure: 'sheet', atoms: 8, x: 1, y: 2, z: 3 },
+      { chain: 'A', seqId: 2, labelSeqId: 2, compId: 'GLN', kind: 'polymer', secondaryStructure: 'helix', atoms: 9, x: 4, y: 5, z: 6 },
+    ],
+  }
+  const text = formatInspectResult(detailed)
+  assert.match(text, /model: 4 \/ 10 \(zero-based index 4; 5 \/ 10\)/u)
+  assert.match(text, /secondary structure: helix 22, sheet 23, none 31/u)
+  assert.match(text, /- A1 MET \(polymer, sheet\): 8 atoms, center 1 2 3/u)
+  assert.match(text, /- A2 GLN \(polymer, helix\): 9 atoms, center 4 5 6/u)
+})
+
+test('model hub resolves a waiting switch and validates payloads', async () => {
+  const hub = new ModelHub()
+  const wait = hub.wait('scene-1', 2, 1000, new AbortController().signal)
+  assert.equal(hub.deliver('scene-1', 2, { ok: true, model: 7, modelCount: 10 }), true)
+  assert.deepEqual(await wait, { ok: true, model: 7, modelCount: 10 })
+  assert.equal(hub.deliver('scene-1', 2, { ok: true, model: 7, modelCount: 10 }), false)
+
+  assert.deepEqual(modelAnswerOf({ ok: true, model: 1, modelCount: 2 }), { ok: true, model: 1, modelCount: 2 })
+  assert.equal(modelAnswerOf({ ok: true, model: 1 }), undefined)
+  assert.equal(modelAnswerOf({ ok: true, model: 0.5, modelCount: 2 }), undefined)
+  assert.deepEqual(modelAnswerOf({ ok: false, message: 'model index 10 is out of range' }), {
+    ok: false,
+    message: 'model index 10 is out of range',
+  })
+  assert.deepEqual(modelAnswerOf({ ok: false }), {
+    ok: false,
+    message: 'the viewer could not switch the model',
+  })
+  assert.equal(modelAnswerOf(null), undefined)
+
+  assert.deepEqual(modelPositionOfData({ model: 4, modelCount: 10 }), { model: 4, modelCount: 10 })
+  assert.equal(modelPositionOfData({ model: 4 }), undefined)
 })
 
 

@@ -50,6 +50,8 @@ export interface SceneSnapshot {
   readonly commands: readonly MolCommand[]
   /** Every structure ever added to this scene, in add order. */
   readonly structures: readonly SceneStructureSnapshot[]
+  /** Initial zero-based model/frame of the primary structure. */
+  readonly model?: number
   /** Present when the tab was restored from a native .molx session. */
   readonly session?: SceneSessionSnapshot
 }
@@ -73,6 +75,8 @@ export interface SceneRecord {
   readonly bytes: Uint8Array
   readonly commands: readonly MolCommand[]
   readonly revision: number
+  /** Initial zero-based model/frame of the primary structure. */
+  readonly model?: number
   /** The primary structure and every structure added later. */
   readonly structures: readonly SceneStructureRecord[]
   /** Parsed once on open; used for early selector validation. */
@@ -110,6 +114,8 @@ export class SceneStore {
     readonly format: MolFormat
     readonly bytes: Uint8Array
     readonly commands: readonly MolCommand[]
+    /** Initial zero-based model/frame of the primary structure. */
+    readonly model?: number
   }): SceneSnapshot {
     const state = this.bucket(sessionID)
     const previous = state.tabs.get(input.path)
@@ -126,6 +132,7 @@ export class SceneStore {
       commands: input.commands,
       revision: 1,
       structures: [primary],
+      ...(input.model === undefined ? {} : { model: input.model }),
       ...(primary.summary === undefined ? {} : { summary: primary.summary }),
     }
     state.tabs.set(input.path, record)
@@ -483,6 +490,7 @@ function snapshotOf(record: SceneRecord): SceneSnapshot {
     binary: record.binary,
     revision: record.revision,
     commands: record.commands,
+    ...(record.model === undefined ? {} : { model: record.model }),
     structures: record.structures.map(structure => ({
       id: structure.id,
       path: structure.path,

@@ -36,6 +36,7 @@ import { formatInspectResult } from './format-inspect.ts'
 import { baseNameOf } from './formats.ts'
 import { findInterfaceResidues } from './interface.ts'
 import { InspectHub, TmScoreHub, inspectAnswerOf, tmScoreAnswerOf } from './inspect.ts'
+import { ModelHub, modelAnswerOf } from './model.ts'
 import { resolveMoleculeFile, type ResolvedMoleculeFile } from './paths.ts'
 import { Mol4Agent } from './rpc.ts'
 import { SceneStore, activeStructures, nextStructureId, type SceneRecord, type SceneSnapshot } from './scene.ts'
@@ -63,7 +64,9 @@ import {
   describeStyle,
   formatAlignment,
   formatInterface,
+  formatModelSwitch,
   formatTmScore,
+  modelIndexOf,
   styleOf,
   summarizeSafely,
   tabOf,
@@ -77,6 +80,7 @@ const DEFAULT_CAPTURE_HEIGHT = 768
 const CAPTURE_TIMEOUT_MS = readPositiveInt('MOL4AGENT_CAPTURE_TIMEOUT_MS', 45_000)
 const INSPECT_TIMEOUT_MS = readPositiveInt('MOL4AGENT_INSPECT_TIMEOUT_MS', 20_000)
 const ALIGN_TIMEOUT_MS = readPositiveInt('MOL4AGENT_ALIGN_TIMEOUT_MS', 45_000)
+const MODEL_TIMEOUT_MS = readPositiveInt('MOL4AGENT_MODEL_TIMEOUT_MS', 15_000)
 const TM_SCORE_TIMEOUT_MS = readPositiveInt('MOL4AGENT_TMSCORE_TIMEOUT_MS', 30_000)
 const SESSION_TIMEOUT_MS = readPositiveInt('MOL4AGENT_SESSION_TIMEOUT_MS', 45_000)
 
@@ -100,6 +104,7 @@ const captures = (g[`${globalKey}captures`] ??= new CaptureHub()) as CaptureHub
 const inspections = (g[`${globalKey}inspections`] ??= new InspectHub()) as InspectHub
 const tmScores = (g[`${globalKey}tmScores`] ??= new TmScoreHub()) as TmScoreHub
 const aligns = (g[`${globalKey}aligns`] ??= new AlignHub()) as AlignHub
+const models = (g[`${globalKey}models`] ??= new ModelHub()) as ModelHub
 const sessionExports = (g[`${globalKey}sessionExports`] ??= new SessionExportHub()) as SessionExportHub
 const sessionImports = (g[`${globalKey}sessionImports`] ??= new SessionImportHub()) as SessionImportHub
 
@@ -374,6 +379,12 @@ export default Plugin.define({
         if (answer === undefined) return { ok: false }
         return { ok: aligns.deliver(sceneId, commandIndex, answer) }
       },
+      async deliverModel(input) {
+        const { sceneId, commandIndex } = input as { sceneId: string; commandIndex: number }
+        const answer = modelAnswerOf(input)
+        if (answer === undefined) return { ok: false }
+        return { ok: models.deliver(sceneId, commandIndex, answer) }
+      },
       async deliverTmScore(input) {
         const { tmScoreId } = input as { tmScoreId: string }
         const answer = tmScoreAnswerOf(input)
@@ -488,10 +499,12 @@ export default Plugin.define({
         name: 'mol_inspect',
         description:
           'Read what the molecular viewer currently shows: residue/atom identity, coordinates, '
-          + 'per-component counts (waters, ligands, amino-acid types), and how the target is drawn '
-          + '(representation type, colour theme, size theme, resolved colour). '
-          + 'Answers come from the live Mol* page, so they include changes a human made by clicking or '
-          + 'through the Mol* panel. Use it instead of parsing the structure file. Read-only: it changes nothing.',
+          + 'per-component counts (waters, ligands, amino-acid types), the current zero-based model '
+          + 'index and trajectory frame count, Mol* secondary structure (helix/sheet/turn/bend/none) '
+          + 'from the loaded structure, and how the target is drawn (representation type, colour theme, '
+          + 'size theme, resolved colour). Answers come from the live Mol* page, so they include changes '
+          + 'a human made by clicking or through the Mol* panel. Use it instead of parsing the structure '
+          + 'file or recomputing secondary structure. Read-only: it changes nothing.',
         input: {
           type: 'object',
           properties: {
@@ -503,8 +516,9 @@ export default Plugin.define({
             target: {
               ...INSPECT_TARGET_SCHEMA,
               description:
-                'What to inspect. Omit for the whole structure. Accepts any selector, plus '
-                + '{"kind":"selection"} for what is currently selected and {"kind":"focus"} for the last clicked location.',
+                'What to inspect. Omit for the whole structure. Accepts any selector (for example '
+                + '{"kind":"secondary-structure","value":"sheet"}), plus {"kind":"selection"} for what '
+                + 'is currently selected and {"kind":"focus"} for the last clicked location.',
             },
             detail: {
               enum: INSPECT_DETAILS,
@@ -671,13 +685,19 @@ export default Plugin.define({
         description:
           'Open a molecular structure or a native Mol* .molx session in the mol4agent 3D viewer (in the '
           + 'side panel) and make it the active scene. A .molx always gets its own tab and restores the '
-          + 'bundled structures, styles, camera, measurements, labels, and selections. Optionally set the '
+          + 'bundled structures, styles, camera, measurements, labels, and selections. For a multi-model '
+          + 'structure, pass model (zero-based; default 0) to choose the initial model. Optionally set the '
           + 'representation/color and highlight a selection. Returns the tab id (absolute path) for the '
-          + 'scene tools. The viewer updates when later mol_style/mol_select/mol_focus/mol_measure calls run.',
+          + 'scene tools. The viewer updates when later mol_style/mol_select/mol_focus/mol_model calls run.',
         input: {
           type: 'object',
           properties: {
             path: { type: 'string', minLength: 1 },
+            model: {
+              type: 'integer',
+              minimum: 0,
+              description: 'Zero-based model/frame index to display for a multi-model structure. Defaults to 0.',
+            },
             ...STYLE_SCHEMA,
             select: SELECTOR_SCHEMA,
             focus: { type: 'boolean' },
@@ -688,6 +708,7 @@ export default Plugin.define({
         execute: async (input, context) => {
           const args = input as {
             path: string
+            model?: number
             type?: string
             color?: string
             colorParams?: { value?: string | number }
@@ -752,10 +773,17 @@ export default Plugin.define({
           }
           const style = styleOf({ type: args.type as never, color: args.color as never, colorParams: args.colorParams })
           const file = await resolveMoleculeFile(cwd, args.path, MAX_FILE_BYTES, context.signal)
+          const model = modelIndexOf(args.model ?? 0)
+          const summary = summarizeSafely(file.bytes, file.format)
+          if (summary !== undefined && summary.modelCount > 0 && model >= summary.modelCount) {
+            throw new Error(
+              `model index ${model} is out of range; ${file.label} has `
+              + `${summary.modelCount} model${summary.modelCount === 1 ? '' : 's'} (0-${summary.modelCount - 1})`,
+            )
+          }
           const commands: MolCommand[] = [{ op: 'represent', style }]
           const target = args.select === undefined ? undefined : normalizeSelector(args.select)
           if (target !== undefined) {
-            const summary = summarizeSafely(file.bytes, file.format)
             validateSelectorAgainst(summary, file.bytes, file.format, target)
             commands.push({ op: 'select', target, mode: 'highlight', ...(args.focus === true ? { focus: true } : {}) })
           } else if (args.focus === true) {
@@ -767,12 +795,14 @@ export default Plugin.define({
             format: file.format,
             bytes: file.bytes,
             commands,
+            model,
           })
           emitScene(context.sessionID, scene.path)
           return {
             content:
-              `${describeFile(file)}\n\nOpened ${file.label} in the mol4agent viewer (tab: ${scene.path}). `
-              + 'Primary structure id: "structure". Use mol_style, mol_select, mol_focus, mol_measure, '
+              `${describeFile(file)}\n\nModel index ${model} selected (zero-based).\n\n`
+              + `Opened ${file.label} in the mol4agent viewer (tab: ${scene.path}). `
+              + 'Primary structure id: "structure". Use mol_style, mol_select, mol_focus, mol_model, mol_measure, '
               + 'mol_inspect, or mol_capture with this tab to operate it.',
           }
         },
@@ -945,6 +975,54 @@ export default Plugin.define({
       })
 
       editor.add({
+        name: 'mol_model',
+        description:
+          'Switch the displayed model/frame of one loaded multi-model structure. Model indexes are '
+          + 'zero-based; switching keeps the representation, colours, camera, measurements, and the rest '
+          + 'of the tab intact. Use mol_inspect after switching to read the current model coordinates, '
+          + 'secondary structure, and styles.',
+        input: {
+          type: 'object',
+          properties: {
+            tab: { type: 'string' },
+            structureId: {
+              type: 'string',
+              minLength: 1,
+              description: 'Structure id whose model changes. Defaults to "structure".',
+            },
+            model: {
+              type: 'integer',
+              minimum: 0,
+              description: 'Zero-based model/frame index, e.g. 0 for the first model or 9 for the tenth.',
+            },
+          },
+          required: ['model'],
+          additionalProperties: false,
+        },
+        execute: async (input, context) => {
+          const args = input as { tab?: string; structureId?: string; model?: unknown }
+          const tab = tabOf(args)
+          const scene = requireScene(context.sessionID, 'switch models in', tab)
+          const structureId = args.structureId ?? 'structure'
+          if (!activeStructures(scene).some(structure => structure.id === structureId)) {
+            throw new Error(
+              `no active structure with id "${structureId}" in this tab; `
+              + `available: ${activeStructures(scene).map(structure => structure.id).join(', ')}`,
+            )
+          }
+          const model = modelIndexOf(args.model)
+          const next = store.push(context.sessionID, tab ?? null, { op: 'model', structureId, model })
+          if (next === null) throw new Error('open a structure with mol_open before switching models')
+          const commandIndex = next.commands.length - 1
+          const waiting = models.wait(scene.sceneId, commandIndex, MODEL_TIMEOUT_MS, context.signal)
+          emitScene(context.sessionID)
+          const answer = await waiting
+          if (!answer.ok) throw new Error(answer.message)
+          return { content: formatModelSwitch(structureId, answer.model, answer.modelCount) }
+        },
+      })
+
+      editor.add({
         name: 'mol_remove_structure',
         description: 'Remove one structure from an open viewer tab without closing the tab. '
           + 'Use the primary id "structure" or an id from mol_add_structure/mol_list_structures.',
@@ -1078,7 +1156,8 @@ export default Plugin.define({
           'Change the representation or color theme of an open structure. Replaces the current '
           + 'representations by default; pass replace:false to keep them and overlay the new style. '
           + 'Representation type `licorice` means bond-only sticks; `ball-and-stick` shows spheres plus sticks. '
-          + 'target narrows only the part the new representation covers. Pass `tab` '
+          + 'target narrows only the part the new representation covers, and '
+          + '{"kind":"secondary-structure","value":"sheet"} styles every sheet residue. Pass `tab` '
           + '(the path mol_open returned) to target a specific open structure; defaults to the active one.',
         input: {
           type: 'object',

@@ -26,6 +26,8 @@ export interface SceneInfo {
   readonly revision: number
   readonly commands: readonly MolCommand[]
   readonly structures: readonly SceneStructureInfo[]
+  /** Initial zero-based model/frame of the primary structure. */
+  readonly model?: number
   readonly session?: { readonly id: string; readonly version?: string; readonly size: number }
 }
 
@@ -68,6 +70,8 @@ export function StructureViewer(props: {
   readonly theme: () => 'light' | 'dark'
   /** Report the result of an executed `align` command to the server. */
   readonly onAlignResult: (sceneId: string, commandIndex: number, result: CommandResult) => void
+  /** Report the result of an executed `model` command to the server. */
+  readonly onModelResult: (sceneId: string, commandIndex: number, result: CommandResult) => void
   /**
    * Register/unregister the live viewer. `whenIdle` waits for the command queue
    * to drain, so an inspection cannot read a half-applied style.
@@ -129,7 +133,12 @@ export function StructureViewer(props: {
               format: fetched.format as MolFormat,
               label: fetched.label,
               binary: fetched.binary,
-            }, primary === undefined ? undefined : { id: primary.id })
+            }, primary === undefined
+              ? undefined
+              : {
+                id: primary.id,
+                ...(scene.model === undefined ? {} : { model: scene.model }),
+              })
             loadedStructures = primary === undefined ? ['structure'] : [primary.id]
           }
         }
@@ -184,6 +193,9 @@ export function StructureViewer(props: {
             if (!result.ok) console.warn('[mol4agent]', result.message)
             if (pending[index]?.op === 'align') {
               props.onAlignResult(scene.sceneId, start + index, result)
+            }
+            if (pending[index]?.op === 'model') {
+              props.onModelResult(scene.sceneId, start + index, result)
             }
           }
           applied = scene.commands.length

@@ -36,6 +36,7 @@ export const Mol4Agent = Rpc.define({
                 binary: { type: 'boolean' },
                 revision: { type: 'integer' },
                 commands: { type: 'array', items: {} },
+                model: { type: 'integer' },
                 session: {
                   type: 'object',
                   properties: {
@@ -295,6 +296,27 @@ export const Mol4Agent = Rpc.define({
           commandIndex: { type: 'integer' },
           ok: { type: 'boolean' },
           result: { type: 'object' },
+          message: { type: 'string' },
+        },
+        required: ['sceneId', 'commandIndex', 'ok'],
+        additionalProperties: false,
+      },
+      output: {
+        type: 'object',
+        properties: { ok: { type: 'boolean' } },
+        required: ['ok'],
+        additionalProperties: false,
+      },
+    },
+    deliverModel: {
+      input: {
+        type: 'object',
+        properties: {
+          sceneId: { type: 'string' },
+          commandIndex: { type: 'integer' },
+          ok: { type: 'boolean' },
+          model: { type: 'integer' },
+          modelCount: { type: 'integer' },
           message: { type: 'string' },
         },
         required: ['sceneId', 'commandIndex', 'ok'],
