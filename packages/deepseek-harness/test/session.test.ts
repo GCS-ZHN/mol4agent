@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { join, resolve } from 'node:path'
 import { gzipSync } from 'node:zlib'
 import test from 'node:test'
 import { decodeSessionImportAnswer, decodeSessionPayload } from '../src/host/session.ts'
@@ -13,19 +14,21 @@ import { encodeSessionImportAnswer, encodeSessionPayload } from '../src/client/s
 import type { MolSessionImportAnswer } from '../src/state.ts'
 
 test('export paths always produce a .molx file', () => {
-  const cwd = '/tmp/work'
+  const cwd = resolve('/tmp/work')
   assert.equal(isSessionPath(resolveSessionExportPath(cwd, 'scene')), true)
-  assert.equal(resolveSessionExportPath(cwd, 'scene'), '/tmp/work/scene.molx')
-  assert.equal(resolveSessionExportPath(cwd, 'SCENE.MOLX'), '/tmp/work/SCENE.MOLX')
-  assert.match(resolveSessionExportPath(cwd, 'dir/'), /\/dir\/session-\d{8}-\d{6}\.molx$/u)
-  assert.match(resolveSessionExportPath(cwd, undefined), /\/\.mol4agent\/sessions\/session-\d{8}-\d{6}\.molx$/u)
+  assert.equal(resolveSessionExportPath(cwd, 'scene'), join(cwd, 'scene.molx'))
+  assert.equal(resolveSessionExportPath(cwd, 'SCENE.MOLX'), join(cwd, 'SCENE.MOLX'))
+  assert.match(resolveSessionExportPath(cwd, 'dir/'), /[\\/]dir[\\/]session-\d{8}-\d{6}\.molx$/u)
+  assert.match(resolveSessionExportPath(cwd, undefined), /[\\/]\.mol4agent[\\/]sessions[\\/]session-\d{8}-\d{6}\.molx$/u)
   assert.throws(() => resolveSessionExportPath(cwd, 'scene.pdb'), SessionPathError)
 })
 
 test('import paths resolve against the session directory', () => {
-  assert.equal(resolveSessionImportPath('/tmp/work', 'scene.molx'), '/tmp/work/scene.molx')
-  assert.equal(resolveSessionImportPath('/tmp/work', '/abs/scene.molx'), '/abs/scene.molx')
-  assert.equal(resolveSessionImportPath(undefined, 'scene.molx').endsWith('/scene.molx'), true)
+  const cwd = resolve('/tmp/work')
+  const absolute = resolve('/abs/scene.molx')
+  assert.equal(resolveSessionImportPath(cwd, 'scene.molx'), join(cwd, 'scene.molx'))
+  assert.equal(resolveSessionImportPath(cwd, absolute), absolute)
+  assert.match(resolveSessionImportPath(undefined, 'scene.molx'), /[\\/]scene\.molx$/u)
 })
 
 test('default session names are filesystem-safe', () => {
