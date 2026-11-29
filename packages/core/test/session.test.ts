@@ -120,3 +120,25 @@ test('a corrupt payload fails with SESSION_IMPORT_FAILED', async t => {
     (error: unknown) => error instanceof Mol4AgentError && error.code === 'SESSION_IMPORT_FAILED',
   )
 })
+
+test('the multi-snapshot fixture restores both snapshots', async t => {
+  const plugin = await emptyPlugin()
+  t.after(() => plugin.dispose())
+
+  const bytes = new Uint8Array(readFileSync(
+    new URL('../../../fixtures/7czd-5jds-multi-snapshot.molx', import.meta.url),
+  ))
+  const imported = await importSessionBytes(plugin, bytes)
+  assert.equal(imported.version, '5.13.1')
+  assert.deepEqual(restoredStructures(plugin).map(item => item.id), ['structure', '5jds'])
+
+  const archive = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer
+  const files = await plugin.runTask(Unzip(archive, false)) as Record<string, Uint8Array>
+  const state = JSON.parse(new TextDecoder().decode(files['state.json'])) as {
+    current: string
+    entries: Array<{ name?: string; snapshot: { id: string } }>
+  }
+  assert.equal(state.entries.length, 2)
+  assert.deepEqual(state.entries.map(entry => entry.name), ['overview', 'with 5jds'])
+  assert.equal(state.current, state.entries[1]?.snapshot.id)
+})
