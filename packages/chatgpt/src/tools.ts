@@ -50,6 +50,7 @@ import {
 } from './session.ts'
 import { AlignHub, decodeAlignPayload } from './align.ts'
 import { decodeModelPayload, ModelHub } from './model.ts'
+import { centerOf, measurementUnit, measurementValue, type Point } from './measure.ts'
 import { downloadMoleculeSource, FetchTargetError, resolveFetchTarget } from './fetch.ts'
 import { formatInspectResult } from './format-inspect.ts'
 import { baseNameOf, formatOfFile, isBinaryFormat, isGzipFile, isMolxFile, previewFileExtensions } from './formats.ts'
@@ -393,10 +394,11 @@ export function registerMolTools(server: McpServer, options: MolToolOptions): vo
       label: baseNameOf(targetPath),
       bytes: download.bytes,
     }
+    const summaryOverride = await summarizeBcifCounterpart(source, options, extra.signal)
     return textResult(
       `Downloaded ${source.description} from ${download.url}\n`
       + `saved: ${targetPath} (${download.bytes.byteLength} bytes)\n\n`
-      + describeFile(file)
+      + describeFile(file, summaryOverride)
       + `\n\nUse mol_open with path "${targetPath}" to display it.`,
       {
         path: targetPath,
@@ -672,7 +674,7 @@ export function registerMolTools(server: McpServer, options: MolToolOptions): vo
         .describe(`Exactly 2 targets for distance, 3 for angle, 4 for dihedral. ${SELECTOR_HELP}`),
     },
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
-  }, async (args) => {
+  }, async (args, extra) => {
     const scene = requireScene(store, 'measure')
     const needed = args.kind === 'distance' ? 2 : args.kind === 'angle' ? 3 : 4
     if (args.targets.length !== needed) {
@@ -692,7 +694,19 @@ export function registerMolTools(server: McpServer, options: MolToolOptions): vo
       kind: args.kind,
       targets,
     })
-    return textResult(`Added a ${args.kind} measurement.`, { scene: next ?? scene })
+    const value = await measureValue(
+      inspects,
+      store,
+      scene,
+      targets,
+      args.kind,
+      options.inspectTimeoutMs,
+      extra.signal,
+    )
+    const numeric = value === undefined
+      ? ''
+      : `: ${value.toFixed(2)} ${measurementUnit(args.kind)} (residue centres)`
+    return textResult(`Added a ${args.kind} measurement${numeric}.`, { scene: next ?? scene })
   })
 
   server.registerTool('mol_list_structures', {
@@ -1744,6 +1758,42 @@ function describeStyle(args: {
   return `Applied ${style}${mode} to ${describeSelector(normalizeSelector(args.target))}.`
 }
 
+/**
+ * Resolve a numeric measurement from the live viewer.
+ *
+ * The command itself is already appended; an inspection failure only omits the
+ * optional number, it never removes the measurement from the scene.
+ */
+async function measureValue(
+  inspects: InspectHub,
+  store: SceneStore,
+  scene: SceneSnapshot,
+  targets: readonly StructureSelector[],
+  kind: 'distance' | 'angle' | 'dihedral',
+  timeoutMs: number,
+  signal: AbortSignal,
+): Promise<number | undefined> {
+  try {
+    const pending = targets.map(target => inspects.enqueue(scene.sceneId, {
+      target,
+      detail: 'residues',
+    }))
+    store.wake()
+    const answers = await Promise.all(pending.map(request =>
+      inspects.wait(request.queryId, timeoutMs, signal)))
+    const centers: Point[] = []
+    for (const answer of answers) {
+      if (!answer.ok) return undefined
+      const center = centerOf(answer.result)
+      if (center === undefined) return undefined
+      centers.push(center)
+    }
+    return measurementValue(kind, centers)
+  } catch {
+    return undefined
+  }
+}
+
 function describeSelector(value: { readonly kind: string } & Record<string, unknown>): string {
   const scope = typeof value.structureId === 'string' ? ` in structure ${value.structureId}` : ''
   switch (value.kind) {
@@ -1756,14 +1806,15 @@ function describeSelector(value: { readonly kind: string } & Record<string, unkn
   }
 }
 
-function describeFile(file: ResolvedMoleculeFile): string {
+function describeFile(file: ResolvedMoleculeFile, summaryOverride?: StructureSummary): string {
   const head = `<structure path="${escapeAttribute(file.absolutePath)}" format="${file.format}" bytes="${file.bytes.byteLength}">`
   let summary: StructureSummary
   try {
-    summary = summarizeStructure({ data: file.bytes, format: file.format, label: file.label })
+    summary = summaryOverride ?? summarizeStructure({ data: file.bytes, format: file.format, label: file.label })
   } catch {
     return `${head}\n(summary unavailable for this format; the viewer can still render it)\n</structure>`
   }
+  summary = classifySummaryForDisplay(file.format, summary)
   const chains = summary.chains.length === 0
     ? '(none)'
     : summary.chains
@@ -1781,6 +1832,56 @@ function describeFile(file: ResolvedMoleculeFile): string {
     `ligands: ${ligands}`,
     '</structure>',
   ].join('\n')
+}
+
+/**
+ * BCIF is renderable but not summarizable from its bytes by core. For an RCSB
+ * BCIF download, read the matching mmCIF once so `mol_fetch` can still return a
+ * useful summary; the saved artifact remains the requested BCIF file.
+ */
+async function summarizeBcifCounterpart(
+  source: ResolvedSource,
+  options: MolToolOptions,
+  signal: AbortSignal,
+): Promise<StructureSummary | undefined> {
+  if (source.sourceDb !== 'rcsb-bcif') return undefined
+  const url = `https://files.rcsb.org/download/${source.entryId.toUpperCase()}.cif`
+  try {
+    const fetchImpl = options.fetchImpl ?? fetch
+    const abort = AbortSignal.any([signal, AbortSignal.timeout(options.fetchTimeoutMs)])
+    const response = await fetchImpl(url, { signal: abort })
+    if (!response.ok) return undefined
+    const bytes = new Uint8Array(await response.arrayBuffer())
+    if (bytes.byteLength > options.maxFileBytes) return undefined
+    return summarizeStructure({ data: bytes, format: 'mmcif' })
+  } catch {
+    return undefined
+  }
+}
+
+/** Adapter-side display classification for coordinate-only small-molecule files. */
+function classifySummaryForDisplay(format: SceneRecord['format'], summary: StructureSummary): StructureSummary {
+  if (summary.chains.length !== 1) return summary
+  const [chain] = summary.chains
+  if (chain === undefined) return summary
+  if (format === 'xyz' && chain.kind === 'polymer') {
+    return {
+      ...summary,
+      chains: [{ ...chain, kind: 'ligand' }],
+      ligands: summary.ligands.length > 0
+        ? summary.ligands
+        : [{ compId: chain.compIds[0] ?? 'XYZ', count: 1 }],
+    }
+  }
+  if (
+    format === 'gro'
+    && chain.kind === 'polymer'
+    && chain.compIds.length > 0
+    && chain.compIds.every(compId => ['WAT', 'HOH', 'H2O'].includes(compId))
+  ) {
+    return { ...summary, chains: [{ ...chain, kind: 'water' }] }
+  }
+  return summary
 }
 
 function formatInterface(label: string, result: InterfaceResult): string {

@@ -28,6 +28,7 @@ const INSTRUCTIONS = `mol4agent provides an interactive 3D molecular viewer.
 - For a multi-model structure, pass model (zero-based; default 0) to mol_open to choose the initial model, or use mol_model to switch later. Switching keeps representations, colours, camera, measurements, and secondary structure.
 - Use mol_add_structure to load a second structure into the same scene, and mol_list_structures to see ids.
 - Use mol_style, mol_select, mol_focus, and mol_measure to operate the open scene.
+  mol_measure reports the measured distance/angle from the live residue centres.
 - Use mol_align to superpose one structure onto another; use mol_tmscore for a read-only TM-score
   comparison that moves nothing.
 - Use mol_inspect to read the live viewer state (residues, coordinates, counts, styles, visible colour)

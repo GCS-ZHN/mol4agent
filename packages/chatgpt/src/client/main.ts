@@ -529,12 +529,16 @@ async function captureWithContent(viewer: MolViewer, capture: PendingCapture): P
   let last: Uint8Array | undefined
   for (let attempt = 0; attempt < 3; attempt += 1) {
     await waitForRenderable(viewer, 10_000)
+    // A three-atom water covers less than one pixel of the 96x72 probe after
+    // downsampling. Keep the normal protein threshold, but require only one
+    // visible sample for tiny scenes instead of rejecting a real render.
+    const minimumFraction = viewer.diagnostics().atoms <= 32 ? 1 / (96 * 72) : 0.005
     last = await viewer.capture({
       width: capture.width,
       height: capture.height,
       transparent: capture.transparent,
     })
-    if (await hasVisibleContent(last)) return last
+    if (await hasVisibleContent(last, minimumFraction)) return last
     await sleep(350)
   }
   if (last === undefined) throw new Error('the viewer produced no image')
@@ -564,7 +568,7 @@ async function waitForRenderable(viewer: MolViewer, timeoutMs: number): Promise<
   }
 }
 
-async function hasVisibleContent(png: Uint8Array): Promise<boolean> {
+async function hasVisibleContent(png: Uint8Array, minimumFraction = 0.005): Promise<boolean> {
   if (typeof createImageBitmap !== 'function') return true
   let bitmap: ImageBitmap | undefined
   try {
@@ -590,7 +594,7 @@ async function hasVisibleContent(png: Uint8Array): Promise<boolean> {
         + Math.abs((data[index + 3] ?? 0) - a0)
       if (delta > 24) different += 1
     }
-    return different / (width * height) >= 0.005
+    return different / (width * height) >= minimumFraction
   } catch {
     return true
   } finally {

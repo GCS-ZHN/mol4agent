@@ -31,7 +31,8 @@ structure file as plain text, and do not drive the viewer with shell commands.
      representations by default; pass `replace: false` to overlay. `target`
      only narrows the part the new representation covers.
    - `mol_select` to select/highlight; `mol_focus` to frame it.
-   - `mol_measure` for distance/angle/dihedral.
+   - `mol_measure` for distance/angle/dihedral; it reports the numeric value
+     computed from the live residue centres.
    - `mol_inspect` to read what the live viewer shows: per-component counts,
      current `model`/`modelCount`, Mol* `secondaryStructureCounts` and
      per-residue secondary structure, residue/atom rows and coordinates,
@@ -175,7 +176,8 @@ Then style each returned range:
   `mol_tmscore` moves nothing and works on arbitrary selections.
 - `mol_inspect` and both alignment tools read the live page, so keep the viewer
   tab open.
-- BCIF renders but cannot be summarized by `mol_info` yet.
+- BCIF renders but cannot be summarized by `mol_info` yet; `mol_fetch` fills its
+  return summary from the matching RCSB mmCIF.
 - `mol_interface` supports PDB-like ATOM files only.
 - If `mol_capture` times out, keep the viewer tab open and retry; reopen the
   structure only if the tab was closed.

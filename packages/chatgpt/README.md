@@ -167,9 +167,9 @@ Model-facing tools:
 
 | Tool | Parameters | Behavior |
 |---|---|---|
-| `mol_info` | `path` | Summarize chains, residues, atoms, ligands. Does not open a viewer. |
+| `mol_info` | `path` | Summarize chains, residues, atoms, ligands. Coordinate-only XYZ and water GRO files are reported as a small molecule/water rather than a polymer. Does not open a viewer. |
 | `mol_interface` | `path`, `chainsA`, `chainsB`, `cutoff?` | Find interface residues between two chain groups (default 8 Å) in PDB-like files. |
-| `mol_fetch` | `entry_id`, `target_path`, `source_db?` | Download a structure from an online database and save it at `target_path`. `source_db` defaults to `rcsb-pdb`; see [database sources](#database-sources). A directory target (or trailing slash) appends the source file name, and a suffix-less path gets the source suffix. Returns the saved path plus a summary. |
+| `mol_fetch` | `entry_id`, `target_path`, `source_db?` | Download a structure from an online database and save it at `target_path`. `source_db` defaults to `rcsb-pdb`; see [database sources](#database-sources). A directory target (or trailing slash) appends the source file name, and a suffix-less path gets the source suffix. Returns the saved path plus a summary; for RCSB BCIF it reads the matching mmCIF once to fill the summary while saving the BCIF file. |
 | `mol_open` | `path`, `model?`, `type?`, `color?`, `colorParams?`, `select?`, `focus?` | Open a structure or a native `.molx` session, render the MCP App card, and optionally choose the initial zero-based model and highlight/focus a selection. A `.molx` always gets its own scene and is restored with Mol*'s native importer. |
 | `mol_add_structure` | `path`, `id?`, `type?`, `color?`, `colorParams?`, `focus?` | Add another structure to the active scene. Returns the stable structure id used by selectors and alignment tools. |
 | `mol_list_structures` | — | List active structure ids, labels, and formats. |
@@ -178,7 +178,7 @@ Model-facing tools:
 | `mol_select` | `target`, `mode?`, `focus?` | Apply select/highlight interactivity. |
 | `mol_focus` | `target?` | Focus a selection or the whole structure. |
 | `mol_model` | `structureId?`, `model` | Switch one loaded structure to a zero-based model/frame; returns `{ model, modelCount }` and keeps styles, camera, and secondary structure. |
-| `mol_measure` | `kind`, `targets` | Add a distance (2), angle (3), or dihedral (4) measurement. |
+| `mol_measure` | `kind`, `targets` | Add a distance (2), angle (3), or dihedral (4) measurement and report a numeric value from the live residue centres. |
 | `mol_inspect` | `target?`, `detail?`, `limit?` | Read the live viewer: totals, current `model`/`modelCount`, Mol* `secondaryStructureCounts` and per-residue SS, complete per-component counts, residue/atom rows, representation styles, `baseColor`/`visibleColor`, appearance overlays, and selection/focus groups. `target` accepts any selector plus `{"kind":"selection"}` and `{"kind":"focus"}`. |
 | `mol_align` | `reference`, `target`, `method?`, `referenceChain?`, `targetChain?` | Superpose `target` onto `reference` with `tm-align` (default) or `sequence`. Returns RMSD, aligned length, and TM-scores. |
 | `mol_tmscore` | `reference`, `target` | Read-only TM-align comparison of two selections; nothing is moved. |
@@ -321,7 +321,8 @@ portable.
   capped at 64 MiB.
 - **App→tool capability**: live updates and capture require the host to allow
   `serverTools`; the README notes this fallback for restricted hosts.
-- BCIF renders but `mol_info` cannot summarize it from raw bytes yet.
+- BCIF renders but `mol_info` cannot summarize it from raw bytes yet; `mol_fetch` fills
+  its return summary from the matching RCSB mmCIF.
 - `mol_interface` only parses PDB-like ATOM records.
 - `mol_fetch` needs outbound HTTPS from the MCP server host. Downloads are
   capped at 64 MiB and time out after 30 s; a failed fetch does not write a

@@ -139,9 +139,9 @@ store 保留一个**活跃 agent scene** 和多个独立的 **file-viewer scene*
 
 | 工具 | 参数 | 行为 |
 |---|---|---|
-| `mol_info` | `path` | 汇总链/残基/原子/配体，不打开页面。 |
+| `mol_info` | `path` | 汇总链/残基/原子/配体，不打开页面。纯坐标 XYZ 和水分子 GRO 会显示为小分子/水，而不是 polymer。 |
 | `mol_interface` | `path`、`chainsA`、`chainsB`、`cutoff?` | 找两组链之间的界面残基（默认 8 Å），仅 PDB-like。 |
-| `mol_fetch` | `entry_id`、`target_path`、`source_db?` | 从在线数据库下载结构并保存到 `target_path`。`source_db` 默认 `rcsb-pdb`，见[数据库来源](#数据库来源)。目标为目录（或以 `/` 结尾）时自动追加来源文件名；无后缀的路径补上来源后缀。返回保存路径和结构摘要。 |
+| `mol_fetch` | `entry_id`、`target_path`、`source_db?` | 从在线数据库下载结构并保存到 `target_path`。`source_db` 默认 `rcsb-pdb`，见[数据库来源](#数据库来源)。目标为目录（或以 `/` 结尾）时自动追加来源文件名；无后缀的路径补上来源后缀。返回保存路径和结构摘要；RCSB BCIF 会额外读取对应 mmCIF 生成摘要，但保存的仍是 BCIF 文件。 |
 | `mol_open` | `path`、`model?`、`type?`、`color?`、`colorParams?`、`select?`、`focus?` | 打开结构或 Mol* 原生 `.molx` 会话，渲染 MCP App 卡片，可选设置初始的 0-based model 并高亮/聚焦。`.molx` 总会得到独立场景并用 Mol* 原生导入器恢复。 |
 | `mol_add_structure` | `path`、`id?`、`type?`、`color?`、`colorParams?`、`focus?` | 向活跃场景追加结构，返回供选择器和对齐工具使用的稳定 id。 |
 | `mol_list_structures` | — | 列出活跃结构的 id、标签和格式。 |
@@ -150,7 +150,7 @@ store 保留一个**活跃 agent scene** 和多个独立的 **file-viewer scene*
 | `mol_select` | `target`、`mode?`、`focus?` | 选择/高亮。 |
 | `mol_focus` | `target?` | 聚焦选择集或整体。 |
 | `mol_model` | `structureId?`、`model` | 把已加载结构切到另一个 0-based model/frame；返回 `{ model, modelCount }`，保留样式、相机和二级结构。 |
-| `mol_measure` | `kind`、`targets` | 距离（2）/角度（3）/二面角（4）。 |
+| `mol_measure` | `kind`、`targets` | 距离（2）/角度（3）/二面角（4），并基于实时残基中心返回数值。 |
 | `mol_inspect` | `target?`、`detail?`、`limit?` | 读取实时页面：总数、当前 `model`/`modelCount`、Mol* `secondaryStructureCounts` 和逐残基二级结构、完整组分计数、残基/原子行、表示样式、`baseColor`/`visibleColor`、appearance 叠加层，以及 selection/focus 分组。`target` 接受任意选择器，外加 `{"kind":"selection"}` 和 `{"kind":"focus"}`。 |
 | `mol_align` | `reference`、`target`、`method?`、`referenceChain?`、`targetChain?` | 用 `tm-align`（默认）或 `sequence` 把 `target` 叠到 `reference` 上，返回 RMSD、对齐长度和 TM-score。 |
 | `mol_tmscore` | `reference`、`target` | 只读 TM-align 比较两个选择集，不移动结构。 |
@@ -285,7 +285,7 @@ codex plugin add mol4agent@mol4agent-local
   `.molx` 文件上限 64 MiB。
 - **依赖宿主 `serverTools`**：实时更新和截图需要宿主允许 app 回调 server；
   受限宿主只能显示静态场景。
-- BCIF 可渲染，但 `mol_info` 暂不能从原始字节汇总。
+- BCIF 可渲染，但 `mol_info` 暂不能从原始字节汇总；`mol_fetch` 会用对应的 RCSB mmCIF 生成返回摘要。
 - `mol_interface` 只解析 PDB-like ATOM。
 - `mol_fetch` 需要 MCP server 所在机器能访问外网 HTTPS。下载上限 64 MiB、30 秒
   超时；失败不会写半个文件。PubChem 以 3D SDF（`record_type=3d`）请求，没有 3D
