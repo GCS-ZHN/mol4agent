@@ -230,3 +230,25 @@ test('inspect accepts live selection targets and rejects unknown ones', () => {
   state = definition.apply(state, call('mol_inspect', { target: { kind: 'bogus' } }, 'bad'))
   assert.equal(state, before, 'an unusable target leaves the projection untouched')
 })
+
+test('formatter reports secondary structure counts and residue labels', () => {
+  const text = formatInspectResult({
+    ...result,
+    detail: 'residues',
+    secondaryStructureCounts: { helix: 1, sheet: 2 },
+    residueRows: [{
+      chain: 'A', seqId: 2, labelSeqId: 2, compId: 'VAL', kind: 'polymer',
+      secondaryStructure: 'sheet', atoms: 7, x: 1, y: 2, z: 3,
+    }],
+  })
+  assert.match(text, /secondary structure: helix 1, sheet 2/u)
+  assert.match(text, /A2 VAL \(polymer, sheet\)/u)
+})
+
+test('formatter omits an empty secondary-structure summary', () => {
+  const text = formatInspectResult({
+    ...result,
+    secondaryStructureCounts: { helix: 0, sheet: 0, turn: 0, bend: 0, none: 0, other: 0 },
+  })
+  assert.doesNotMatch(text, /secondary structure:/u)
+})

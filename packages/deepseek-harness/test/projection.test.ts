@@ -14,7 +14,7 @@ const init = (): State => definition.init({ cwd: CWD } as never)
 const key = (name: string): string => canonicalTabPath(resolve(CWD, name))
 
 test('is versioned for the per-tab schema', () => {
-  assert.equal(definition.stateVersion, 6)
+  assert.equal(definition.stateVersion, 9)
 })
 
 function call(name: string, args: Record<string, unknown>, callId: string) {
@@ -34,6 +34,7 @@ test('keys tabs with the canonical / spelling for a native absolute path', () =>
   assert.deepEqual(Object.keys(state.tabs), [key('a.pdb')])
   assert.equal(state.active, key('a.pdb'))
   assert.equal(key('a.pdb').includes('\\'), false)
+  assert.equal(state.tabs[key('a.pdb')]?.model, 0)
 })
 
 test('keeps independent scenes and commands per tab', () => {
@@ -63,6 +64,13 @@ test('keeps independent scenes and commands per tab', () => {
   }, 'measure-a'))
   assert.equal(state.tabs[key('a.pdb')]?.commands.length, 3)
   assert.equal(state.tabs[key('b.pdb')]?.commands.length, 1)
+  assert.deepEqual(Object.keys(state.inspecting).sort(), [
+    'measure-a:measure:0',
+    'measure-a:measure:1',
+  ])
+  assert.deepEqual(state.inspecting['measure-a:measure:0']?.target, { kind: 'residue', chain: 'A', index: 33 })
+  state = definition.apply(state, result('measure-a'))
+  assert.equal(Object.keys(state.inspecting).length, 0)
 })
 
 test('a tab argument in either separator spelling hits the same tab', () => {
@@ -239,6 +247,29 @@ test('adds, aligns, lists, and removes structures in one tab scene', () => {
   assert.equal(remove.structureId, 'target')
 })
 
+test('folds mol_open model and mol_model into the scene command log', () => {
+  let state = init()
+  state = definition.apply(state, call('mol_open', { path: '1d3z.pdb', model: 4 }, 'open'))
+  const tab = key('1d3z.pdb')
+  assert.equal(state.tabs[tab]?.model, 4)
+
+  state = definition.apply(state, call('mol_model', { structureId: 'structure', model: 7 }, 'model'))
+  const command = state.tabs[tab]?.commands.at(-1)
+  if (command?.op !== 'model') assert.fail('expected a model command')
+  assert.equal(command.structureId, 'structure')
+  assert.equal(command.model, 7)
+  assert.deepEqual(state.pendingModels['model'], {
+    callId: 'model',
+    path: tab,
+    commandIndex: 1,
+    structureId: 'structure',
+    model: 7,
+  })
+
+  state = definition.apply(state, result('model'))
+  assert.equal(state.pendingModels['model'], undefined)
+})
+
 test('rejects duplicate, malformed, or unknown structure ids in the projection', () => {
   let state = init()
   state = definition.apply(state, call('mol_open', { path: 'a.pdb' }, 'a'))
@@ -268,4 +299,88 @@ test('queues and clears a standalone TM-score request', () => {
   })
   state = definition.apply(state, result('tm'))
   assert.equal(state.pendingTmScores.tm, undefined)
+})
+
+test('queues a session export and clears it on the tool result', () => {
+  let state = init()
+  state = definition.apply(state, call('mol_open', { path: 'a.pdb' }, 'a'))
+  state = definition.apply(state, call('mol_export_session', {}, 'export'))
+  assert.deepEqual(state.pendingExports.export, { callId: 'export', path: key('a.pdb') })
+
+  state = definition.apply(state, result('export'))
+  assert.equal(state.pendingExports.export, undefined)
+})
+
+test('mol_open on a .molx creates its own session tab and queues the restore', () => {
+  let state = init()
+  state = definition.apply(state, call('mol_open', { path: 'a.pdb' }, 'a'))
+  const previousActive = state.active
+  state = definition.apply(state, call('mol_open', { path: 'scene.molx' }, 'open'))
+
+  const tab = key('scene.molx')
+  assert.deepEqual(Object.keys(state.tabs), [key('a.pdb'), tab])
+  assert.equal(state.active, tab)
+  assert.equal(state.tabs[tab]?.path, tab)
+  assert.equal(state.tabs[tab]?.label, 'scene.molx')
+  assert.deepEqual(state.tabs[tab]?.structures, [])
+  assert.deepEqual(state.tabs[tab]?.commands, [])
+  assert.deepEqual(state.pendingImports.open, {
+    callId: 'open',
+    path: tab,
+    sourcePath: tab,
+  })
+  assert.deepEqual(state.pendingSessionOpens.open, {
+    callId: 'open',
+    path: tab,
+    existed: false,
+    previousActive,
+  })
+})
+
+test('a failed .molx open removes the tab it created', () => {
+  let state = init()
+  state = definition.apply(state, call('mol_open', { path: 'a.pdb' }, 'a'))
+  state = definition.apply(state, call('mol_open', { path: 'scene.molx' }, 'open'))
+  const tab = key('scene.molx')
+  assert.ok(state.tabs[tab])
+
+  state = definition.apply(state, result('open'))
+  assert.equal(state.tabs[tab], undefined)
+  assert.equal(state.pendingImports.open, undefined)
+  assert.equal(state.pendingSessionOpens.open, undefined)
+  assert.equal(state.active, key('a.pdb'))
+})
+
+test('a .molx open result fills the session tab from its presentation meta', () => {
+  let state = init()
+  state = definition.apply(state, call('mol_open', { path: 'a.pdb' }, 'a'))
+  state = definition.apply(state, call('mol_open', { path: 'scene.molx' }, 'open'))
+  assert.equal(state.tabs[key('a.pdb')]?.commands.length, 1)
+
+  const tab = key('scene.molx')
+  const meta = {
+    mol4agentImport: {
+      tab,
+      sourcePath: key('scene.molx'),
+      version: '5.13.1',
+      size: 2048,
+      structures: [
+        { id: 'reference', path: key('scene.molx'), label: '1crn.pdb', format: 'pdb' },
+        { id: 'target', path: key('scene.molx'), label: '1atp.pdb', format: 'pdb' },
+      ],
+    },
+  }
+  state = definition.apply(state, {
+    type: 'tool/result',
+    data: { message: { toolCallId: 'open' }, meta },
+  } as never)
+
+  const scene = state.tabs[tab]
+  assert.deepEqual(scene?.commands, [])
+  assert.deepEqual(scene?.structures?.map(structure => structure.id), ['reference', 'target'])
+  assert.deepEqual(scene?.sessionImport, { path: key('scene.molx'), callId: 'open' })
+  assert.equal(scene?.sceneKey, `${tab}#import:open`)
+  assert.equal(scene?.label, 'scene.molx')
+  assert.equal(state.pendingImports.open, undefined)
+  assert.equal(state.pendingSessionOpens.open, undefined)
 })

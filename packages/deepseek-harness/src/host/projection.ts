@@ -10,8 +10,8 @@ import type {} from '@deepseek-ai/dsh-session-projection'
 import type { ProjectionDefinition } from '@deepseek-ai/dsh-session-projection'
 import type { SessionEvent } from '@deepseek-ai/dsh-session'
 import type { InspectTarget, MolCommand, StyleSpec, StructureSelector } from '@gcszhn/mol4agent-core/protocol'
-import { isAlignmentMethod, isInspectDetail, isStructureId, parseColor } from '@gcszhn/mol4agent-core/protocol'
-import { baseNameOf, formatOfFile } from '../formats.ts'
+import { isAlignmentMethod, isInspectDetail, isMolFormat, isStructureId, parseColor } from '@gcszhn/mol4agent-core/protocol'
+import { baseNameOf, formatOfFile, isMolxFile } from '../formats.ts'
 import { normalizeSelector } from '../selector.ts'
 import { canonicalTabPath } from '../tab-path.ts'
 import {
@@ -21,6 +21,9 @@ import {
   structuresOfScene,
   type MolPendingCapture,
   type MolPendingInspect,
+  type MolPendingSessionExport,
+  type MolPendingSessionImport,
+  type MolPendingSessionOpen,
   type MolSceneState,
   type MolSceneStructure,
   type MolSessionState,
@@ -34,7 +37,9 @@ const LIVE_INSPECT_KINDS = new Set(['selection', 'focus'])
 const stateSchema = z.custom<MolSessionState>(
   value => typeof value === 'object' && value !== null
     && 'revision' in value && 'tabs' in value && 'pending' in value
-    && 'pendingAligns' in value && 'pendingTmScores' in value && 'inspecting' in value,
+    && 'pendingAligns' in value && 'pendingModels' in value && 'pendingTmScores' in value && 'inspecting' in value
+    && 'pendingExports' in value && 'pendingImports' in value
+    && 'pendingSessionOpens' in value,
 )
 
 /** Build the projection unit the adapter registers on activation. */
@@ -49,7 +54,7 @@ export function molProjectionDefinition() {
       view: state => state,
       summary: false,
     },
-    stateVersion: 6,
+    stateVersion: 9,
   } satisfies ProjectionDefinition<typeof PROJECTION_KEY, MolSessionState>
 }
 
@@ -59,17 +64,54 @@ function fold(state: MolSessionState, event: SessionEvent): MolSessionState {
   }
   if (event.type === 'tool/result') {
     const callId = String(event.data.message.toolCallId)
-    if (!(callId in state.pending) && !(callId in state.pendingAligns)
-      && !(callId in state.pendingTmScores) && !(callId in state.inspecting)) return state
     const pending = { ...state.pending }
     delete pending[callId]
     const pendingAligns = { ...state.pendingAligns }
     delete pendingAligns[callId]
+    const pendingModels = { ...state.pendingModels }
+    delete pendingModels[callId]
     const pendingTmScores = { ...state.pendingTmScores }
     delete pendingTmScores[callId]
     const inspecting = { ...state.inspecting }
     delete inspecting[callId]
-    return { ...state, revision: state.revision + 1, pending, pendingAligns, pendingTmScores, inspecting }
+    for (const key of Object.keys(inspecting)) {
+      if (key.startsWith(`${callId}:measure:`)) delete inspecting[key]
+    }
+    const pendingExports = { ...state.pendingExports }
+    delete pendingExports[callId]
+    const pendingImports = { ...state.pendingImports }
+    delete pendingImports[callId]
+    const pendingSessionOpens = { ...state.pendingSessionOpens }
+    const sessionOpen = pendingSessionOpens[callId]
+    delete pendingSessionOpens[callId]
+    const hasMeasureInspect = Object.keys(state.inspecting).some(key => key.startsWith(`${callId}:measure:`))
+    const hadPending = callId in state.pending || callId in state.pendingAligns || callId in state.pendingModels
+      || callId in state.pendingTmScores || callId in state.inspecting || hasMeasureInspect
+      || callId in state.pendingExports || callId in state.pendingImports
+      || sessionOpen !== undefined
+    // A successful `.molx` open/import carries the restored structures in the
+    // tool's presentation meta; that is the only way to update the tab's scene
+    // log without putting viewer bytes into the projection.
+    const imported = importedSceneOf(event.data.meta, callId)
+    if (!hadPending && imported === undefined) return state
+    let next = imported === undefined ? state : withImportedScene(state, imported)
+    if (imported === undefined && sessionOpen !== undefined) {
+      // The session could not be restored; remove the tab this open created, or
+      // put the previous tab scene back.
+      next = revertSessionOpen(next, sessionOpen)
+    }
+    return {
+      ...next,
+      revision: next.revision + 1,
+      pending,
+      pendingAligns,
+      pendingModels,
+      pendingTmScores,
+      inspecting,
+      pendingExports,
+      pendingImports,
+      pendingSessionOpens,
+    }
   }
   return state
 }
@@ -126,6 +168,26 @@ function foldToolCall(state: MolSessionState, name: string, callId: string, argu
         ...(args.focus === true ? { focus: true } : {}),
       }
       return withCommands(state, tab.path, [...tab.commands, command])
+    }
+
+    case 'mol_model': {
+      const tab = tabOf(state, args)
+      if (tab === undefined) return state
+      const structureId = typeof args.structureId === 'string' && args.structureId !== ''
+        ? args.structureId
+        : 'structure'
+      if (!structuresOfScene(tab).some(structure => structure.id === structureId)) return state
+      const model = zeroBasedModel(args.model)
+      if (model === undefined) return state
+      const command: MolCommand = { op: 'model', structureId, model }
+      const commandIndex = tab.commands.length
+      return {
+        ...withCommands(state, tab.path, [...tab.commands, command]),
+        pendingModels: {
+          ...state.pendingModels,
+          [callId]: { callId, path: tab.path, commandIndex, structureId, model },
+        },
+      }
     }
 
     case 'mol_add_structure': {
@@ -215,7 +277,19 @@ function foldToolCall(state: MolSessionState, name: string, callId: string, argu
       const needed = kind === 'distance' ? 2 : kind === 'angle' ? 3 : 4
       if (targets.length !== needed) return state
       const command: MolCommand = { op: 'measure', kind, targets }
-      return withCommands(state, tab.path, [...tab.commands, command])
+      const next = withCommands(state, tab.path, [...tab.commands, command])
+      const inspecting = { ...next.inspecting }
+      for (let index = 0; index < targets.length; index += 1) {
+        const target = targets[index]!
+        const requestId = `${callId}:measure:${index}`
+        inspecting[requestId] = {
+          callId: requestId,
+          path: tab.path,
+          target,
+          detail: 'residues',
+        }
+      }
+      return { ...next, revision: next.revision + 1, inspecting }
     }
 
     case 'mol_tmscore': {
@@ -270,6 +344,17 @@ function foldToolCall(state: MolSessionState, name: string, callId: string, argu
       }
     }
 
+    case 'mol_export_session': {
+      const tab = tabOf(state, args)
+      if (tab === undefined) return state
+      const pending: MolPendingSessionExport = { callId, path: tab.path }
+      return {
+        ...state,
+        revision: state.revision + 1,
+        pendingExports: { ...state.pendingExports, [callId]: pending },
+      }
+    }
+
     default:
       return state
   }
@@ -284,7 +369,12 @@ function openScene(state: MolSessionState, args: Record<string, unknown>, callId
     isAbsolute(requested) ? requested : state.cwd === undefined ? requested : resolve(state.cwd, requested),
   )
   const format = formatOfFile(path)
-  if (format === undefined) return state
+  if (format === undefined) {
+    if (isMolxFile(path)) return openSessionScene(state, path, args, callId)
+    return state
+  }
+  const model = args.model === undefined ? 0 : zeroBasedModel(args.model)
+  if (model === undefined) return state
   const target = args.select === undefined ? undefined : selectorOf(args.select)
   if (args.select !== undefined && target === undefined) return state
   const style = styleOf(args)
@@ -300,6 +390,7 @@ function openScene(state: MolSessionState, args: Record<string, unknown>, callId
     path,
     format,
     label: baseNameOf(path),
+    model,
     structures: [{ id: PRIMARY_STRUCTURE_ID, path, format, label: baseNameOf(path), callId }],
     commands,
   }
@@ -309,6 +400,72 @@ function openScene(state: MolSessionState, args: Record<string, unknown>, callId
     tabs: { ...state.tabs, [path]: scene },
     active: path,
   }
+}
+
+/**
+ * A `.molx` open always gets its own tab keyed by the session path.
+ *
+ * The tab is created before the browser can restore it, so the page mounts and
+ * the pending import rendezvous can run. A failed restore removes the new tab
+ * (or restores the scene that was there before).
+ */
+function openSessionScene(
+  state: MolSessionState,
+  path: string,
+  args: Record<string, unknown>,
+  callId: string,
+): MolSessionState {
+  const previous = state.tabs[path]
+  const previousActive = state.active
+  const target = args.select === undefined ? undefined : selectorOf(args.select)
+  if (args.select !== undefined && target === undefined) return state
+  const commands: MolCommand[] = []
+  // A session already carries its own representations; only an explicit style
+  // request from the agent should overwrite them after the restore.
+  if (args.type !== undefined || args.color !== undefined || args.colorParams !== undefined) {
+    const style = styleOf(args)
+    if (style === undefined) return state
+    commands.push({ op: 'represent', style })
+  }
+  if (target !== undefined) {
+    commands.push({ op: 'select', target, mode: 'highlight', ...(args.focus === true ? { focus: true } : {}) })
+  } else if (args.focus === true) {
+    commands.push({ op: 'focus' })
+  }
+  const scene: MolSceneState = {
+    sceneKey: `${path}#session:${callId}`,
+    path,
+    // Placeholder for the tab metadata until the restored primary structure
+    // reports its real format. Tabs are keyed by the `.molx` path, not by this.
+    format: 'pdb',
+    label: baseNameOf(path),
+    structures: [],
+    commands,
+  }
+  const pendingImport: MolPendingSessionImport = { callId, path, sourcePath: path }
+  const pendingOpen: MolPendingSessionOpen = {
+    callId,
+    path,
+    existed: previous !== undefined,
+    ...(previous === undefined ? {} : { previous }),
+    previousActive,
+  }
+  return {
+    ...state,
+    revision: state.revision + 1,
+    tabs: { ...state.tabs, [path]: scene },
+    active: path,
+    pendingImports: { ...state.pendingImports, [callId]: pendingImport },
+    pendingSessionOpens: { ...state.pendingSessionOpens, [callId]: pendingOpen },
+  }
+}
+
+/** Undo a failed `.molx` open. */
+function revertSessionOpen(state: MolSessionState, open: MolPendingSessionOpen): MolSessionState {
+  const tabs = { ...state.tabs }
+  if (open.previous === undefined) delete tabs[open.path]
+  else tabs[open.path] = open.previous
+  return { ...state, tabs, active: open.previousActive }
 }
 
 function tabOf(state: MolSessionState, args: Record<string, unknown>): MolSceneState | undefined {
@@ -338,6 +495,10 @@ function withAlignment(
       [callId]: { callId, path: tab.path, commandIndex: tab.commands.length },
     },
   }
+}
+
+function zeroBasedModel(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 0 ? value : undefined
 }
 
 function withCommands(state: MolSessionState, key: string, commands: MolCommand[]): MolSessionState {
@@ -383,6 +544,74 @@ function styleOf(args: Record<string, unknown>): StyleSpec | undefined {
     }
   }
   return Object.keys(style).length === 0 ? { type: 'cartoon', color: 'chain-id' } : style
+}
+
+interface ImportedSceneMeta {
+  readonly tab: string
+  readonly sourcePath: string
+  readonly callId: string
+  readonly version: string
+  readonly size: number
+  readonly structures: readonly MolSceneStructure[]
+}
+
+/** Read the tool result's import metadata; anything malformed is ignored. */
+function importedSceneOf(meta: unknown, callId: string): ImportedSceneMeta | undefined {
+  if (typeof meta !== 'object' || meta === null) return undefined
+  const candidate = (meta as { mol4agentImport?: unknown }).mol4agentImport
+  if (typeof candidate !== 'object' || candidate === null) return undefined
+  const value = candidate as Record<string, unknown>
+  if (typeof value.tab !== 'string' || typeof value.sourcePath !== 'string' || !Array.isArray(value.structures)) return undefined
+  const structures: MolSceneStructure[] = []
+  for (const item of value.structures) {
+    if (typeof item !== 'object' || item === null) return undefined
+    const structure = item as Record<string, unknown>
+    if (typeof structure.id !== 'string' || !isStructureId(structure.id)) return undefined
+    if (typeof structure.path !== 'string' || typeof structure.label !== 'string') return undefined
+    if (typeof structure.format !== 'string' || !isMolFormat(structure.format)) return undefined
+    structures.push({
+      id: structure.id,
+      path: structure.path,
+      label: structure.label,
+      format: structure.format,
+      ...(typeof structure.callId === 'string' ? { callId: structure.callId } : {}),
+    })
+  }
+  return {
+    tab: value.tab,
+    sourcePath: value.sourcePath,
+    callId,
+    version: typeof value.version === 'string' ? value.version : 'unknown',
+    size: typeof value.size === 'number' ? value.size : 0,
+    structures,
+  }
+}
+
+/** Replace a tab's scene with the structures one `.molx` import restored. */
+function withImportedScene(state: MolSessionState, imported: ImportedSceneMeta): MolSessionState {
+  const key = canonicalTabPath(imported.tab)
+  if (key === null) return state
+  const tab = state.tabs[key]
+  if (tab === undefined) return state
+  const primary = imported.structures[0]
+  const keepSessionLabel = isMolxFile(tab.path)
+  return {
+    ...state,
+    tabs: {
+      ...state.tabs,
+      [key]: {
+        ...tab,
+        sceneKey: `${tab.path}#import:${imported.callId}`,
+        ...(primary === undefined
+          ? {}
+          : { format: primary.format, ...(keepSessionLabel ? {} : { label: primary.label }) }),
+        structures: imported.structures.map(structure => ({ ...structure, callId: imported.callId })),
+        commands: [],
+        sessionImport: { path: imported.sourcePath, callId: imported.callId },
+      },
+    },
+    active: key,
+  }
 }
 
 function selectorOf(value: unknown): StructureSelector | undefined {

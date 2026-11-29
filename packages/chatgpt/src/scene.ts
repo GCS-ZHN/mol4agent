@@ -25,6 +25,15 @@ export interface SceneStructureSnapshot {
   readonly fileGzip?: boolean
 }
 
+/** Native Mol* session currently backing a scene. */
+export interface SceneSessionSnapshot {
+  /** Changes on every import; the app restores when it differs. */
+  readonly id: string
+  /** Mol* plugin version that produced the session, when known. */
+  readonly version?: string
+  readonly size: number
+}
+
 /** JSON-safe scene description sent to the app and stored in tool results. */
 export interface SceneSnapshot {
   readonly sceneId: string
@@ -32,12 +41,16 @@ export interface SceneSnapshot {
   readonly label: string
   readonly format: MolFormat
   readonly source: SceneSource
+  /** Initial zero-based model index used when the app loads the primary structure. */
+  readonly model?: number
   /** Every structure ever added; removed structures stay for command replay. */
   readonly structures: readonly SceneStructureSnapshot[]
   /** Host resource URI for a file viewer; absent for agent-opened scenes. */
   readonly fileResourceUri?: string
   /** The host resource is still gzip-encoded and must be decoded by the app. */
   readonly fileGzip?: boolean
+  /** Present when this scene was restored from a native `.molx` session. */
+  readonly session?: SceneSessionSnapshot
   readonly commands: readonly MolCommand[]
 }
 
@@ -55,6 +68,8 @@ export interface SceneRecord {
   readonly label: string
   readonly format: MolFormat
   readonly source: SceneSource
+  /** Initial zero-based model index for the primary structure. */
+  readonly model?: number
   readonly structures: readonly SceneStructureRecord[]
   readonly bytes: Uint8Array
   readonly fileResourceUri?: string
@@ -63,6 +78,9 @@ export interface SceneRecord {
   readonly revision: number
   /** Parsed once on open; used for early selector validation. */
   readonly summary?: StructureSummary
+  /** Native `.molx` bytes when this scene was restored from a session. */
+  readonly sessionBytes?: Uint8Array
+  readonly session?: SceneSessionSnapshot
 }
 
 interface Waiter {
@@ -92,6 +110,7 @@ export class SceneStore {
     readonly label: string
     readonly format: MolFormat
     readonly bytes: Uint8Array
+    readonly model?: number
     readonly commands: readonly MolCommand[]
   }): SceneSnapshot {
     return this.open(input, 'agent', true)
@@ -115,6 +134,7 @@ export class SceneStore {
     readonly label: string
     readonly format: MolFormat
     readonly bytes: Uint8Array
+    readonly model?: number
     readonly fileResourceUri?: string
     readonly fileGzip?: boolean
     readonly commands: readonly MolCommand[]
@@ -136,6 +156,7 @@ export class SceneStore {
       label: input.label,
       format: input.format,
       source,
+      ...(input.model === undefined ? {} : { model: input.model }),
       structures: [primary],
       bytes: input.bytes,
       ...(input.fileResourceUri === undefined ? {} : { fileResourceUri: input.fileResourceUri }),
@@ -218,6 +239,139 @@ export class SceneStore {
     return this.agentScene === null ? null : snapshotOf(this.agentScene)
   }
 
+  /**
+   * Replace the active agent scene with a native `.molx` session.
+   *
+   * The scene id is kept so the already-mounted app follows the change; its
+   * structures are empty until the app restores the session and reports them,
+   * because only the browser can run Mol*'s importer.
+   */
+  importAgentSession(input: {
+    readonly sceneId: string
+    readonly sessionId: string
+    readonly path: string
+    readonly label: string
+    readonly format: MolFormat
+    readonly bytes: Uint8Array
+    readonly version?: string
+  }): SceneSnapshot {
+    const current = this.agentScene
+    const record: SceneRecord = {
+      sceneId: input.sceneId,
+      path: input.path,
+      label: input.label,
+      format: input.format,
+      source: 'agent',
+      structures: [],
+      bytes: new Uint8Array(),
+      commands: [],
+      revision: (current?.revision ?? 0) + 1,
+      sessionBytes: input.bytes,
+      session: {
+        id: input.sessionId,
+        size: input.bytes.byteLength,
+        ...(input.version === undefined ? {} : { version: input.version }),
+      },
+    }
+    this.agentScene = record
+    this.byId.set(record.sceneId, record)
+    this.notify()
+    return snapshotOf(record)
+  }
+
+  /** Drop the active agent scene after a failed `.molx` open with no previous scene. */
+  clearAgent(): void {
+    if (this.agentScene === null) return
+    this.byId.delete(this.agentScene.sceneId)
+    this.agentScene = null
+    this.notify()
+  }
+
+  /** Put a previously captured record back, e.g. after a failed session import. */
+  restoreAgent(record: SceneRecord): SceneSnapshot {
+    const restored: SceneRecord = { ...record, revision: record.revision + 1 }
+    this.agentScene = restored
+    this.byId.set(restored.sceneId, restored)
+    this.notify()
+    return snapshotOf(restored)
+  }
+
+  /** Open a new agent scene backed by a native `.molx` session. */
+  openAgentSession(input: {
+    readonly sceneId: string
+    readonly sessionId: string
+    readonly path: string
+    readonly label: string
+    readonly format: MolFormat
+    readonly bytes: Uint8Array
+    readonly version?: string
+  }): SceneSnapshot {
+    const record = sessionRecord(input, 'agent')
+    this.agentScene = record
+    this.byId.set(record.sceneId, record)
+    this.notify()
+    return snapshotOf(record)
+  }
+
+  /** Open an independent file-viewer scene backed by a native `.molx` session. */
+  openFileSession(input: {
+    readonly sceneId: string
+    readonly sessionId: string
+    readonly path: string
+    readonly label: string
+    readonly format: MolFormat
+    readonly bytes: Uint8Array
+    readonly version?: string
+  }): SceneSnapshot {
+    const record = sessionRecord(input, 'file')
+    this.byId.set(record.sceneId, record)
+    this.notify()
+    return snapshotOf(record)
+  }
+
+  /** Native `.molx` bytes for a scene restored from a session. */
+  sessionBytes(sceneId: string): Uint8Array | undefined {
+    return this.byId.get(sceneId)?.sessionBytes
+  }
+
+  /**
+   * Record the structures the app restored from a session.
+   *
+   * The ids/labels/formats only exist in the browser after Mol* imports the
+   * file, so the import tool reports them here before it returns.
+   */
+  setImportedStructures(
+    sceneId: string,
+    sessionId: string,
+    structures: readonly SceneStructureSnapshot[],
+    version?: string,
+  ): SceneSnapshot | null {
+    const current = this.byId.get(sceneId)
+    if (current === undefined || current.session?.id !== sessionId) return null
+    const primary = structures[0]
+    const records: SceneStructureRecord[] = structures.map(structure => ({
+      id: structure.id,
+      path: current.path,
+      label: structure.label,
+      format: structure.format,
+      bytes: new Uint8Array(),
+    }))
+    const record: SceneRecord = {
+      ...current,
+      structures: records,
+      ...(primary === undefined ? {} : { format: primary.format, label: primary.label }),
+      revision: current.revision + 1,
+      session: {
+        ...current.session,
+        ...(version === undefined ? {} : { version }),
+      },
+    }
+    if (this.agentScene?.sceneId === sceneId) this.agentScene = record
+    this.byId.set(sceneId, record)
+    this.notify()
+    return snapshotOf(record)
+  }
+
   /** Snapshot of a specific scene, including independent file-viewer scenes. */
   snapshotById(sceneId: string): SceneSnapshot | null {
     const record = this.byId.get(sceneId)
@@ -275,6 +429,34 @@ export class SceneStore {
   }
 }
 
+function sessionRecord(input: {
+  readonly sceneId: string
+  readonly sessionId: string
+  readonly path: string
+  readonly label: string
+  readonly format: MolFormat
+  readonly bytes: Uint8Array
+  readonly version?: string
+}, source: SceneSource): SceneRecord {
+  return {
+    sceneId: input.sceneId,
+    path: input.path,
+    label: input.label,
+    format: input.format,
+    source,
+    structures: [],
+    bytes: new Uint8Array(),
+    commands: [],
+    revision: 1,
+    sessionBytes: input.bytes,
+    session: {
+      id: input.sessionId,
+      size: input.bytes.byteLength,
+      ...(input.version === undefined ? {} : { version: input.version }),
+    },
+  }
+}
+
 function snapshotOf(record: SceneRecord): SceneSnapshot {
   return {
     sceneId: record.sceneId,
@@ -282,6 +464,7 @@ function snapshotOf(record: SceneRecord): SceneSnapshot {
     label: record.label,
     format: record.format,
     source: record.source,
+    ...(record.model === undefined ? {} : { model: record.model }),
     structures: record.structures.map(structure => ({
       id: structure.id,
       label: structure.label,
@@ -291,6 +474,7 @@ function snapshotOf(record: SceneRecord): SceneSnapshot {
     })),
     ...(record.fileResourceUri === undefined ? {} : { fileResourceUri: record.fileResourceUri }),
     ...(record.fileGzip === undefined ? {} : { fileGzip: record.fileGzip }),
+    ...(record.session === undefined ? {} : { session: record.session }),
     commands: record.commands,
   }
 }

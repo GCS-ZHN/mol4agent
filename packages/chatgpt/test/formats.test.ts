@@ -3,10 +3,12 @@ import test from 'node:test'
 import {
   EXTENSION_FORMATS,
   GZIP_EXTENSIONS,
+  MOLX_EXTENSION,
   PREVIEW_EXTENSIONS,
   baseNameOf,
   formatOfFile,
   isGzipFile,
+  isMolxFile,
   previewFileExtensions,
 } from '../src/formats.ts'
 
@@ -36,7 +38,9 @@ test('maps base and gzip suffixes to core formats', () => {
 })
 
 test('claims gzip file-viewer extensions', () => {
-  assert.deepEqual(PREVIEW_EXTENSIONS, [...Object.keys(EXTENSION_FORMATS), ...GZIP_EXTENSIONS])
+  assert.deepEqual(PREVIEW_EXTENSIONS, [...Object.keys(EXTENSION_FORMATS), ...GZIP_EXTENSIONS, MOLX_EXTENSION])
+  assert.equal(isMolxFile('scene.molx'), true)
+  assert.equal(isMolxFile('scene.pdb'), false)
   const claimed = previewFileExtensions()
   assert.ok(claimed.includes('.pdb'))
   assert.ok(claimed.includes('.pdb.gz'))

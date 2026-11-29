@@ -1,6 +1,6 @@
 {
   "name": "@gcszhn/mol4agent-core",
-  "version": "0.4.1",
+  "version": "0.5.0",
   "type": "module",
   "description": "Harness-neutral Mol* viewer engine: bytes + explicit format in, commands out.",
   "main": "./lib/index.js",
@@ -25,6 +25,16 @@
       "types": "./lib/sources.d.ts",
       "import": "./lib/sources.js",
       "default": "./lib/sources.js"
+    },
+    "./measure": {
+      "types": "./lib/measure.d.ts",
+      "import": "./lib/measure.js",
+      "default": "./lib/measure.js"
+    },
+    "./summary": {
+      "types": "./lib/summary.d.ts",
+      "import": "./lib/summary.js",
+      "default": "./lib/summary.js"
     },
     "./react": {
       "types": "./lib/react.d.ts",

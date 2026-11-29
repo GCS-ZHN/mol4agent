@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { CaptureHub, captureFileName } from '../src/host/capture.ts'
+import { minimumContentFraction } from '../src/client/capture.ts'
 
 const session = 'session' as never
 const ref = { attachmentId: 1 } as never
@@ -55,4 +56,11 @@ test('builds a Windows-safe capture file name from an attachment id', () => {
     assert.equal(name.includes(illegal), false, illegal)
   }
   assert.ok(captureFileName(undefined, 42).endsWith('.png'))
+})
+
+test('tiny scenes use a lower content threshold than proteins', () => {
+  assert.equal(minimumContentFraction(3), minimumContentFraction(32))
+  assert.ok(minimumContentFraction(32) < minimumContentFraction(33))
+  assert.equal(minimumContentFraction(33), minimumContentFraction(10_000))
+  assert.ok(minimumContentFraction(3) > 0)
 })

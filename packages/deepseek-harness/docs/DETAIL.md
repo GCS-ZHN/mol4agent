@@ -35,10 +35,11 @@ reattaches it, so camera, representations, and panel state survive a switch
 | Tool | Effect |
 |---|---|
 | `mol_info` | Reads chains, residues, atoms, and ligands without opening a page |
-| `mol_inspect` | Reads the live viewer: per-component counts, residues, atoms with coordinates, the representations drawing the target, and their theme vs visible colour (overpaint + selection marker) |
+| `mol_inspect` | Reads the live viewer: current zero-based model index/frame count, Mol* secondary-structure counts/labels, per-component counts, residues, atoms with coordinates, the representations drawing the target, and their theme vs visible colour (overpaint + selection marker) |
 | `mol_interface` | Finds residues within a cutoff between two chain groups (PDB-like files) |
 | `mol_fetch` | Downloads a database entry (RCSB PDB, AlphaFold, PubChem, ChEMBL) to a workspace path |
-| `mol_open` | Opens the structure in a tab page (id = absolute path) and makes it active; primary structure id `structure` |
+| `mol_open` | Opens a structure or a native Mol* `.molx` session in a tab page (id = absolute path) and makes it active. A structure can select an initial zero-based `model`; a `.molx` path always gets its own session tab and is restored with Mol*'s native importer; structure tabs use primary id `structure` |
+| `mol_model` | Switches one structure to another zero-based model/frame; styles/colours/camera stay intact and the result reports `model`/`modelCount` |
 | `mol_add_structure` | Adds another structure to the tab scene; optional targeted style/focus |
 | `mol_align` | Superposes a target structure onto a reference with TM-align or sequence-guided superposition |
 | `mol_tmscore` | Read-only TM-align comparison of two selections; returns RMSD/TM-score/aligned length |
@@ -47,21 +48,31 @@ reattaches it, so camera, representations, and panel state survive a switch
 | `mol_style` | Replaces the representation/theme by default, or overlays one with `replace: false`; `target` narrows coverage |
 | `mol_select` | Selects or highlights a chain/residue/ligand/water/ion |
 | `mol_focus` | Moves the camera to a selection (or the whole structure) |
-| `mol_measure` | Adds a distance, angle, or dihedral between selections |
+| `mol_measure` | Adds a distance, angle, or dihedral between selections and reports the numeric residue-centre value when available |
 | `mol_capture` | Returns a PNG of the target tab viewport in the tool result |
+| `mol_export_session` | Saves the target tab as a native Mol* `.molx` session file |
 
-`mol_style`, `mol_select`, `mol_focus`, `mol_measure`, `mol_inspect`,
+`mol_model`, `mol_style`, `mol_select`, `mol_focus`, `mol_measure`, `mol_inspect`,
 `mol_tmscore`, `mol_add_structure`, `mol_align`, `mol_remove_structure`,
-`mol_list_structures`, and `mol_capture` accept `tab` (the path returned by
-`mol_open`) and default to the active tab. `mol_open`, `mol_add_structure`,
-`mol_style`, `mol_select`, `mol_focus`, `mol_measure`, `mol_align`, and
+`mol_list_structures`, `mol_capture`, and `mol_export_session` accept `tab`
+(the path returned by `mol_open`) and default to the active tab. `mol_open`, `mol_add_structure`,
+`mol_style`, `mol_select`, `mol_focus`, `mol_measure`, `mol_model`, `mol_align`, and
 `mol_remove_structure` write the durable per-tab scene to the Session
 projection; each open viewer follows only its own tab; a reopened Session can
 restore the last tab scenes. `mol_capture` blocks until the open page delivers
 the image through the internal `mol4agent_capture` session command, and
 `mol_inspect` blocks until it answers through `mol4agent_inspect` with the
 state it is showing right now — including selection and styling the human made
-in the Mol* panel.
+in the Mol* panel. `mol_export_session` blocks until the page serializes the
+live viewer with Mol*'s native `.molx` serializer and delivers the bytes through
+`mol4agent_export_session`; the Host writes the file. Opening a `.molx` with
+`mol_open` creates a tab keyed by the session path and adds a pending import;
+the page answers through `mol4agent_import_session`, and the tool result carries
+the restored structure list as presentation metadata so the projection fills
+that tab's scene log. Both export and `.molx` open need the target viewer tab to
+be mounted, like `mol_capture`.
+
+Secondary-structure selectors: `{"kind":"secondary-structure","value":"sheet"}` (or `"helix"`) use Mol*'s own beta/helix queries and the provider already attached to the loaded structure.
 
 Selections are JSON, for example:
 

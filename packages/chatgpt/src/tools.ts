@@ -7,7 +7,8 @@
  *
  * @module @gcszhn/mol4agent-chatgpt/tools
  */
-import { mkdir, writeFile } from 'node:fs/promises'
+import { mkdir, open, readFile, rename, stat, writeFile } from 'node:fs/promises'
+import { randomUUID } from 'node:crypto'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { ResourceTemplate, type McpServer } from '@modelcontextprotocol/sdk/server/mcp.js'
@@ -24,6 +25,7 @@ import {
   STRUCTURE_ID_PATTERN,
   formatColor,
   isAlignmentMethod,
+  isMolFormat,
   parseColor,
   type InspectRequest,
   type InspectTarget,
@@ -35,11 +37,24 @@ import {
 } from '@gcszhn/mol4agent-core/protocol'
 import { summarizeStructure } from '@gcszhn/mol4agent-core/parse'
 import { SOURCE_DATABASES, resolveSource, type ResolvedSource } from '@gcszhn/mol4agent-core/sources'
+import { centerOf, measurementUnit, measurementValue, type Point } from '@gcszhn/mol4agent-core/measure'
+import { classifySummaryForDisplay } from '@gcszhn/mol4agent-core/summary'
 import { CaptureHub } from './capture.ts'
+import {
+  decodeSessionExport,
+  isSessionPath,
+  MAX_SESSION_BYTES,
+  resolveSessionExportPath,
+  resolveSessionImportPath,
+  SessionExportHub,
+  SessionImportHub,
+  SessionPathError,
+} from './session.ts'
 import { AlignHub, decodeAlignPayload } from './align.ts'
+import { decodeModelPayload, ModelHub } from './model.ts'
 import { downloadMoleculeSource, FetchTargetError, resolveFetchTarget } from './fetch.ts'
 import { formatInspectResult } from './format-inspect.ts'
-import { baseNameOf, formatOfFile, isBinaryFormat, isGzipFile, previewFileExtensions } from './formats.ts'
+import { baseNameOf, formatOfFile, isBinaryFormat, isGzipFile, isMolxFile, previewFileExtensions } from './formats.ts'
 import { gunzipBytes } from './host/gzip.ts'
 import {
   decodeInspectPayload,
@@ -51,6 +66,7 @@ import { findInterfaceResidues, type InterfaceResult } from './interface.ts'
 import {
   inspectWorkspace,
   resolveMoleculeFile,
+  resolveSessionFile,
   workspaceRoot,
   type ResolvedMoleculeFile,
 } from './paths.ts'
@@ -61,6 +77,7 @@ import {
   type SceneRecord,
   type SceneSnapshot,
   type SceneStructureRecord,
+  type SceneStructureSnapshot,
 } from './scene.ts'
 import { normalizeSelector } from './selector.ts'
 
@@ -70,10 +87,14 @@ export const VIEWER_URI = 'ui://mol4agent/viewer.html'
 /** Structure resource prefix; the app reads bytes through this. */
 export const STRUCTURE_URI_PREFIX = 'mol4agent://structure/'
 
+/** Native Mol* session resource prefix; the app fetches .molx bytes from here. */
+export const SESSION_URI_PREFIX = 'mol4agent://session/'
+
 const SELECTOR_HELP =
   'A StructureSelector object. Examples: {"kind":"ligand"}, {"kind":"protein"}, '
   + '{"kind":"chain","chain":"A"}, {"kind":"residues","chain":"A","start":10,"end":25}, '
-  + '{"kind":"residue","chain":"A","index":42}, {"kind":"comp","compId":"ATP"}'
+  + '{"kind":"residue","chain":"A","index":42}, {"kind":"comp","compId":"ATP"}, '
+  + '{"kind":"secondary-structure","value":"sheet"}'
 
 const MEASUREMENT_KINDS = new Set(['chain', 'residue', 'residues', 'comp', 'schema'])
 
@@ -106,6 +127,11 @@ const selectorSchema = z.discriminatedUnion('kind', [
   }),
   z.object({ kind: z.literal('comp'), structureId: structureIdField, compId: z.string().min(1) }),
   z.object({
+    kind: z.literal('secondary-structure'),
+    structureId: structureIdField,
+    value: z.enum(['helix', 'sheet']),
+  }),
+  z.object({
     kind: z.literal('schema'),
     structureId: structureIdField,
     schema: z.record(z.string(), z.union([z.string(), z.number()])),
@@ -125,7 +151,7 @@ const colorParamsSchema = z.object({
 
 const styleFields = {
   type: z.enum(REPRESENTATION_TYPES).optional()
-    .describe('Representation type. Defaults to cartoon when no style is given.'),
+    .describe('Representation type. `licorice` means bond-only sticks; `ball-and-stick` shows spheres plus sticks. Defaults to cartoon when no style is given.'),
   color: z.enum(COLOR_THEMES).optional()
     .describe('Color theme. Defaults to chain-id when no style is given.'),
   colorParams: colorParamsSchema.optional()
@@ -140,13 +166,18 @@ export interface MolToolOptions {
   readonly inspects: InspectHub
   readonly tmscores: TmScoreHub
   readonly aligns: AlignHub
+  readonly models: ModelHub
+  readonly sessions: SessionExportHub
+  readonly sessionImports: SessionImportHub
   readonly viewerHtml: string
   readonly maxFileBytes: number
   readonly fetchTimeoutMs: number
   readonly captureTimeoutMs: number
   readonly inspectTimeoutMs: number
   readonly alignTimeoutMs: number
+  readonly modelTimeoutMs: number
   readonly tmScoreTimeoutMs: number
+  readonly sessionTimeoutMs: number
   readonly captureWidth: number
   readonly captureHeight: number
   /** Test seam for `mol_fetch`; defaults to the global `fetch`. */
@@ -155,7 +186,9 @@ export interface MolToolOptions {
 
 /** Register every tool and resource the plugin exposes. */
 export function registerMolTools(server: McpServer, options: MolToolOptions): void {
-  const { store, captures, inspects, tmscores, aligns } = options
+  const { store, captures, inspects, tmscores, aligns, models, sessions, sessionImports } = options
+  // Previous agent scene for a failed `.molx` open, keyed by the new scene id.
+  const sessionOpenPrevious = new Map<string, SceneRecord | undefined>()
 
   registerAppResource(
     server,
@@ -223,6 +256,20 @@ export function registerMolTools(server: McpServer, options: MolToolOptions): vo
       if (sceneId === undefined) throw new Error('missing sceneId')
       if (structureId === undefined) throw new Error('missing structureId')
       return structureResource(store, uri.href, sceneId, structureId)
+    },
+  )
+
+  server.registerResource(
+    'mol4agent session',
+    new ResourceTemplate(SESSION_URI_PREFIX + '{sceneId}', { list: undefined }),
+    {
+      description: 'Native Mol* .molx bytes of one session scene, read by the mol4agent app.',
+    },
+    async (uri, variables) => {
+      const rawSceneId = variables.sceneId
+      const sceneId = Array.isArray(rawSceneId) ? rawSceneId[0] : rawSceneId
+      if (sceneId === undefined) throw new Error('missing sceneId')
+      return sessionResource(store, uri.href, sceneId)
     },
   )
 
@@ -348,10 +395,11 @@ export function registerMolTools(server: McpServer, options: MolToolOptions): vo
       label: baseNameOf(targetPath),
       bytes: download.bytes,
     }
+    const summaryOverride = await summarizeBcifCounterpart(source, options, extra.signal)
     return textResult(
       `Downloaded ${source.description} from ${download.url}\n`
       + `saved: ${targetPath} (${download.bytes.byteLength} bytes)\n\n`
-      + describeFile(file)
+      + describeFile(file, summaryOverride)
       + `\n\nUse mol_open with path "${targetPath}" to display it.`,
       {
         path: targetPath,
@@ -365,12 +413,15 @@ export function registerMolTools(server: McpServer, options: MolToolOptions): vo
   })
 
   registerAppTool(server, 'mol_open', {
-    title: 'Open a molecular structure',
-    description: 'Open a molecular structure in the mol4agent 3D viewer and make it the active scene. '
-      + 'Optionally set the representation/color and highlight a selection. The viewer appears in the '
-      + 'conversation and updates when later mol_style/mol_select/mol_focus/mol_measure calls run.',
+    title: 'Open a molecular structure or Mol* session',
+    description: 'Open a molecular structure or a native Mol* .molx session in the mol4agent 3D viewer and make it the active scene. '
+      + 'A .molx open always gets its own scene and restores the bundled structures, styles, camera, measurements, '
+      + 'labels, and selections. Optionally set the representation/color and highlight a selection. '
+      + 'The viewer appears in the conversation and updates when later mol_style/mol_select/mol_focus/mol_measure calls run.',
     inputSchema: {
-      path: z.string().min(1).describe('Structure file path (.gz supported), absolute or relative to the workspace.'),
+      path: z.string().min(1).describe('Structure or .molx session path (.gz supported for structures), absolute or relative to the workspace.'),
+      model: z.number().int().min(0).optional()
+        .describe('Zero-based model/frame index to display for a multi-model structure. Defaults to 0.'),
       ...styleFields,
       select: selectorSchema.optional()
         .describe(`Optional selection to highlight after loading. ${SELECTOR_HELP}`),
@@ -383,11 +434,43 @@ export function registerMolTools(server: McpServer, options: MolToolOptions): vo
       'openai/outputTemplate': VIEWER_URI,
     },
   }, async (args, extra) => {
+    if (isMolxFile(args.path)) {
+      const file = await resolveSessionFile(server, args.path, options.maxFileBytes, extra.signal)
+      const previous = store.snapshotAgent()
+      const previousRecord = previous === null ? undefined : store.record(previous.sceneId)
+      const sceneId = randomUUID()
+      const sessionId = randomUUID()
+      sessionOpenPrevious.set(sceneId, previousRecord)
+      const scene = store.openAgentSession({
+        sceneId,
+        sessionId,
+        path: file.absolutePath,
+        label: file.label,
+        format: 'pdb',
+        bytes: file.bytes,
+      })
+      store.wake()
+      return textResult(
+        `Opened Mol* session ${file.label} (${file.bytes.byteLength} bytes). `
+        + 'The viewer is restoring the session; use mol_list_structures after it reports the restored ids.',
+        { scene },
+      )
+    }
     const file = await resolveMoleculeFile(server, args.path, options.maxFileBytes, extra.signal)
+    const model = args.model ?? 0
+    const summary = summarizeSafely(file.bytes, file.format)
+    if (
+      summary !== undefined
+      && (!Number.isInteger(model) || model < 0 || model >= summary.modelCount)
+    ) {
+      throw new Error(
+        `model index ${model} is out of range; ${file.label} has ${summary.modelCount} `
+        + `model${summary.modelCount === 1 ? '' : 's'} (0-${summary.modelCount - 1})`,
+      )
+    }
     const commands: MolCommand[] = [{ op: 'represent', style: styleOf(args) }]
     const target = args.select === undefined ? undefined : normalizeSelector(args.select)
     if (target !== undefined) {
-      const summary = summarizeSafely(file.bytes, file.format)
       if (summary !== undefined) {
         validateSelectorAgainst([{
           id: 'structure',
@@ -412,12 +495,14 @@ export function registerMolTools(server: McpServer, options: MolToolOptions): vo
       label: file.label,
       format: file.format,
       bytes: file.bytes,
+      model,
       commands,
     })
     return textResult(
       `${describeFile(file)}\n\nOpened ${file.label} in the mol4agent viewer. `
-      + 'Primary structure id: "structure". Use mol_style, mol_select, mol_focus, mol_measure, '
-      + 'mol_inspect, or mol_capture to operate it.',
+      + `Model index ${model} selected (zero-based). `
+      + 'Primary structure id: "structure". Use mol_model to switch models and mol_style, '
+      + 'mol_select, mol_focus, mol_measure, mol_inspect, or mol_capture to operate it.',
       { scene },
     )
   })
@@ -541,18 +626,57 @@ export function registerMolTools(server: McpServer, options: MolToolOptions): vo
     )
   })
 
+  server.registerTool('mol_model', {
+    title: 'Switch the displayed model',
+    description: 'Switch one loaded multi-model structure to another zero-based model/frame. '
+      + 'Switching keeps representations, colours, camera, measurements, and secondary structure. '
+      + 'Use mol_inspect after switching to read the current model coordinates and styles.',
+    inputSchema: {
+      structureId: structureIdField
+        .describe('Structure id whose model changes. Defaults to "structure".'),
+      model: z.number().int().min(0)
+        .describe('Zero-based model/frame index, e.g. 0 for the first model or 9 for the tenth.'),
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+  }, async (args, extra) => {
+    const scene = requireScene(store, 'switch models in')
+    const structureId = args.structureId ?? 'structure'
+    if (!activeStructures(scene).some(structure => structure.id === structureId)) {
+      throw new Error(
+        `no active structure with id "${structureId}"; use mol_list_structures to see ids`,
+      )
+    }
+    if (!Number.isInteger(args.model) || args.model < 0) {
+      throw new Error('model must be a non-negative integer')
+    }
+    const commandIndex = scene.commands.length
+    const waiting = models.wait(scene.sceneId, commandIndex, options.modelTimeoutMs, extra.signal)
+    const next = store.pushAgent({ op: 'model', structureId, model: args.model })
+    if (next === null) throw new Error('the active scene is no longer available')
+    const answer = await waiting
+    if (!answer.ok) {
+      throw new Error(`could not switch ${structureId} to model index ${args.model}: ${answer.message}`)
+    }
+    return textResult(
+      `Switched ${structureId} to model index ${answer.model} `
+      + `(${answer.model + 1} / ${answer.modelCount}, zero-based index ${answer.model}). `
+      + 'Use mol_inspect to read the current coordinates and styles.',
+    )
+  })
+
   server.registerTool('mol_measure', {
     title: 'Measure a distance, angle, or dihedral',
     description: 'Add a distance (exactly 2 targets), angle (exactly 3 targets), or dihedral '
-      + '(exactly 4 targets) measurement between atomic selections in the active viewer. Use '
-      + 'chain/residue/residues/comp/schema selectors, not semantic categories or raw coordinates.',
+      + '(exactly 4 targets) measurement between atomic selections in the active viewer. Returns a '
+      + 'numeric value from live residue centres when available. Use chain/residue/residues/comp/schema '
+      + 'selectors, not semantic categories or raw coordinates.',
     inputSchema: {
       kind: z.enum(['distance', 'angle', 'dihedral']),
       targets: z.array(selectorSchema).min(2).max(4)
         .describe(`Exactly 2 targets for distance, 3 for angle, 4 for dihedral. ${SELECTOR_HELP}`),
     },
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
-  }, async (args) => {
+  }, async (args, extra) => {
     const scene = requireScene(store, 'measure')
     const needed = args.kind === 'distance' ? 2 : args.kind === 'angle' ? 3 : 4
     if (args.targets.length !== needed) {
@@ -572,7 +696,19 @@ export function registerMolTools(server: McpServer, options: MolToolOptions): vo
       kind: args.kind,
       targets,
     })
-    return textResult(`Added a ${args.kind} measurement.`, { scene: next ?? scene })
+    const value = await measureValue(
+      inspects,
+      store,
+      scene,
+      targets,
+      args.kind,
+      options.inspectTimeoutMs,
+      extra.signal,
+    )
+    const numeric = value === undefined
+      ? ''
+      : `: ${value.toFixed(2)} ${measurementUnit(args.kind)} (residue centres)`
+    return textResult(`Added a ${args.kind} measurement${numeric}.`, { scene: next ?? scene })
   })
 
   server.registerTool('mol_list_structures', {
@@ -599,6 +735,50 @@ export function registerMolTools(server: McpServer, options: MolToolOptions): vo
       + '\n</structures>',
       { scene },
     )
+  })
+
+  server.registerTool('mol_export_session', {
+    title: 'Save the viewer as a Mol* session',
+    description: 'Save the active viewer scene as a native Mol* .molx session file. The session includes '
+      + 'the loaded structure data (also local files), multiple structures, representations, colours, '
+      + 'visibility, camera, measurements, labels, and selections. Reopen it with mol_open or '
+      + 'the official Mol* Open/Session controls.',
+    inputSchema: {
+      path: z.string().optional()
+        .describe('Destination .molx path, absolute or relative to the workspace. '
+          + 'Defaults to .mol4agent/sessions/session-<timestamp>.molx. A directory or a path without a '
+          + 'suffix gets .molx appended.'),
+    },
+    annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+  }, async (args, extra) => {
+    const scene = requireScene(store, 'export a session from')
+    const root = await workspaceRoot(server, extra.signal)
+    let targetPath: string
+    try {
+      targetPath = resolveSessionExportPath(root, args.path)
+    } catch (reason) {
+      if (reason instanceof SessionPathError) throw new Error(reason.message)
+      throw reason
+    }
+    const pending = sessions.enqueue(scene)
+    store.wake()
+    const bytes = await sessions.wait(pending.exportId, options.sessionTimeoutMs, extra.signal)
+    if (bytes.byteLength > MAX_SESSION_BYTES) {
+      throw new Error(`the session is too large (${bytes.byteLength} bytes; limit ${MAX_SESSION_BYTES})`)
+    }
+    try {
+      await mkdir(targetPath.slice(0, Math.max(targetPath.lastIndexOf('/'), targetPath.lastIndexOf('\\'))), { recursive: true })
+      const temporary = `${targetPath}.${pending.exportId}.tmp`
+      await writeFile(temporary, bytes)
+      await rename(temporary, targetPath)
+    } catch (reason) {
+      throw new Error(`could not write ${targetPath}: ${messageOf(reason)}`)
+    }
+    return textResult(`Saved the ${bytes.byteLength}-byte Mol* session to ${targetPath}.`, {
+      scene,
+      path: targetPath,
+      size: bytes.byteLength,
+    })
   })
 
   server.registerTool('mol_remove_structure', {
@@ -726,10 +906,13 @@ export function registerMolTools(server: McpServer, options: MolToolOptions): vo
   server.registerTool('mol_inspect', {
     title: 'Inspect the live molecular viewer',
     description: 'Read what the molecular viewer currently shows: residue/atom identity, coordinates, '
-      + 'per-component counts (waters, ligands, amino-acid types), the representations and colour/size '
-      + 'themes drawing the target, and the visible colour after selection or overpaint layers. Answers '
-      + 'come from the live Mol* page, so they include changes a human made by clicking or through the '
-      + 'Mol* panel. Use it instead of parsing the structure file. Read-only: it changes nothing.',
+      + 'per-component counts (waters, ligands, amino-acid types), the current zero-based model '
+      + 'index and trajectory frame count, Mol* secondary structure (helix/sheet/turn/bend/none) '
+      + 'from the loaded structure, the representations and colour/size themes drawing the target, '
+      + 'and the visible colour after selection or overpaint layers. Answers come from the live '
+      + 'Mol* page, so they include changes a human made by clicking or through the Mol* panel. '
+      + 'Use it instead of parsing the structure file or recomputing secondary structure. '
+      + 'Read-only: it changes nothing.',
     inputSchema: {
       target: inspectTargetSchema.optional().describe(
         'What to inspect. Omit for the whole scene. Accepts any selector (including a structureId), '
@@ -837,6 +1020,42 @@ export function registerMolTools(server: McpServer, options: MolToolOptions): vo
     },
   }, async (args, extra) => {
     const file = args.file
+    if (isMolxFile(file.name)) {
+      const inline = typeof file.blob === 'string'
+        ? new Uint8Array(Buffer.from(file.blob, 'base64'))
+        : typeof file.text === 'string'
+          ? new TextEncoder().encode(file.text)
+          : undefined
+      let path = file.name
+      let label = baseNameOf(file.name)
+      let bytes: Uint8Array
+      if (inline !== undefined) {
+        if (inline.byteLength > options.maxFileBytes) {
+          throw new Error(`session file is too large (${inline.byteLength} bytes)`)
+        }
+        if (!(inline[0] === 0x50 && inline[1] === 0x4b)) throw new Error(`not a Mol* .molx zip archive: ${file.name}`)
+        bytes = inline
+      } else {
+        const sessionPath = findMolecularPath(extra._meta) ?? file.name
+        const session = await resolveSessionFile(server, sessionPath, options.maxFileBytes, extra.signal)
+        path = session.absolutePath
+        label = session.label
+        bytes = session.bytes
+      }
+      const scene = store.openFileSession({
+        sceneId: randomUUID(),
+        sessionId: randomUUID(),
+        path,
+        label,
+        format: 'pdb',
+        bytes,
+      })
+      store.wake()
+      return textResult(
+        `Opened Mol* session ${label} (${bytes.byteLength} bytes) in the mol4agent file viewer.`,
+        { scene },
+      )
+    }
     const format = formatOfFile(file.name)
     if (format === undefined) throw new Error(`unsupported molecular file type: ${file.name}`)
     const metadataPath = findMolecularPath(extra._meta)
@@ -939,7 +1158,8 @@ export function registerMolTools(server: McpServer, options: MolToolOptions): vo
       const inspect = inspects.claim(scene?.sceneId)
       const tmscore = tmscores.claim(scene?.sceneId)
       const capture = captures.claim(scene?.sceneId)
-      if (sceneChanged || capture !== null || inspect !== null || tmscore !== null) {
+      const sessionExport = sessions.claim(scene?.sceneId)
+      if (sceneChanged || capture !== null || inspect !== null || tmscore !== null || sessionExport !== null) {
         return pollResult(
           scene ?? capture?.scene ?? null,
           capture,
@@ -947,6 +1167,7 @@ export function registerMolTools(server: McpServer, options: MolToolOptions): vo
           false,
           inspect,
           tmscore,
+          sessionExport,
         )
       }
 
@@ -1106,6 +1327,137 @@ export function registerMolTools(server: McpServer, options: MolToolOptions): vo
     }
     return textResult('Alignment result delivered.', { ok: true, matched: true })
   })
+
+  server.registerTool('mol_model_deliver', {
+    title: 'Deliver model switch result',
+    description: 'Internal app tool: report the result of executing one model command to a waiting mol_model call.',
+    inputSchema: {
+      sceneId: z.string().min(1),
+      commandIndex: z.number().int().min(0),
+      data: z.string().min(1).describe('JSON: {ok:true,model,modelCount} or {ok:false,message}.'),
+    },
+    _meta: { ui: { visibility: ['app'] } },
+  }, async (args) => {
+    const answer = decodeModelPayload(args.data)
+    if (answer === undefined) {
+      return {
+        isError: true,
+        content: [{ type: 'text', text: 'The model answer was malformed.' }],
+      }
+    }
+    if (!models.deliver(args.sceneId, args.commandIndex, answer)) {
+      return textResult('No tool call was waiting for this model change.', { ok: true, matched: false })
+    }
+    return textResult('Model result delivered.', { ok: true, matched: true })
+  })
+
+  server.registerTool('mol_session_export_deliver', {
+    title: 'Deliver a Mol* session',
+    description: 'Internal app tool: commit native .molx bytes for a pending mol_export_session request.',
+    inputSchema: {
+      exportId: z.string().min(1),
+      data: z.string().min(1).describe('Base64 .molx bytes.'),
+    },
+    _meta: { ui: { visibility: ['app'] } },
+  }, async (args) => {
+    const bytes = decodeSessionExport(args.data)
+    if (bytes === undefined) {
+      sessions.fail(args.exportId, 'the viewer sent an empty or oversized session payload')
+      return {
+        isError: true,
+        content: [{ type: 'text', text: 'The session payload was empty or too large.' }],
+      }
+    }
+    if (!sessions.deliver(args.exportId, bytes)) {
+      return {
+        isError: true,
+        content: [{ type: 'text', text: 'The session export request expired before the bytes arrived.' }],
+      }
+    }
+    return textResult('Session bytes delivered.', { ok: true })
+  })
+
+  server.registerTool('mol_session_export_fail', {
+    title: 'Fail a session export',
+    description: 'Internal app tool: report why a pending mol_export_session request could not be satisfied.',
+    inputSchema: {
+      exportId: z.string().min(1),
+      message: z.string().min(1),
+    },
+    _meta: { ui: { visibility: ['app'] } },
+  }, async (args) => {
+    sessions.fail(args.exportId, args.message)
+    return textResult('Session export failure recorded.')
+  })
+
+  server.registerTool('mol_session_import_deliver', {
+    title: 'Deliver restored session structures',
+    description: 'Internal app tool: report the structures a Mol* .molx import restored.',
+    inputSchema: {
+      sceneId: z.string().min(1),
+      sessionId: z.string().min(1),
+      version: z.string().min(1).optional(),
+      size: z.number().int().min(1),
+      structures: z.array(z.object({
+        id: z.string().regex(STRUCTURE_ID_PATTERN),
+        label: z.string().min(1),
+        format: z.string().min(1),
+      })),
+    },
+    _meta: { ui: { visibility: ['app'] } },
+  }, async (args) => {
+    const structures: SceneStructureSnapshot[] = []
+    for (const item of args.structures) {
+      if (!isMolFormat(item.format)) {
+        sessionImports.fail(args.sceneId, args.sessionId, 'the viewer reported an unsupported structure format')
+        return {
+          isError: true,
+          content: [{ type: 'text', text: 'The restored structures had an unsupported format.' }],
+        }
+      }
+      structures.push({ id: item.id, label: item.label, format: item.format })
+    }
+    const delivered = sessionImports.deliver({
+      sceneId: args.sceneId,
+      sessionId: args.sessionId,
+      version: args.version ?? 'unknown',
+      size: args.size,
+      structures,
+    })
+    // `mol_open` returns before the app mounts, so the store is updated from
+    // this post-mount report rather than a waiting tool call.
+    const record = store.record(args.sceneId)
+    if (record?.session?.id === args.sessionId) {
+      store.setImportedStructures(args.sceneId, args.sessionId, structures, args.version)
+    }
+    sessionOpenPrevious.delete(args.sceneId)
+    return textResult(
+      delivered ? 'Restored session structures delivered.' : 'Restored session structures recorded.',
+      { ok: true, matched: delivered },
+    )
+  })
+
+  server.registerTool('mol_session_import_fail', {
+    title: 'Fail a session import',
+    description: 'Internal app tool: report why a Mol* .molx import could not be restored.',
+    inputSchema: {
+      sceneId: z.string().min(1),
+      sessionId: z.string().min(1),
+      message: z.string().min(1),
+    },
+    _meta: { ui: { visibility: ['app'] } },
+  }, async (args) => {
+    sessionImports.fail(args.sceneId, args.sessionId, args.message)
+    const previous = sessionOpenPrevious.get(args.sceneId)
+    sessionOpenPrevious.delete(args.sceneId)
+    const record = store.record(args.sceneId)
+    if (record?.session?.id === args.sessionId && record.source === 'agent') {
+      // A failed new agent scene must not stay as an empty session tab.
+      if (previous !== undefined) store.restoreAgent(previous)
+      else store.clearAgent()
+    }
+    return textResult('Session import failure recorded.')
+  })
 }
 
 function pollResult(
@@ -1115,10 +1467,11 @@ function pollResult(
   missing = false,
   inspect: ReturnType<InspectHub['claim']> = null,
   tmscore: ReturnType<TmScoreHub['claim']> = null,
+  sessionExport: ReturnType<SessionExportHub['claim']> = null,
 ): CallToolResult {
   return {
     content: [{ type: 'text', text: timedOut ? 'No viewer changes.' : 'Viewer update.' }],
-    structuredContent: { scene, capture, inspect, tmscore, timedOut, ...(missing ? { missing: true } : {}) },
+    structuredContent: { scene, capture, inspect, tmscore, sessionExport, timedOut, ...(missing ? { missing: true } : {}) },
   }
 }
 
@@ -1200,10 +1553,11 @@ function validateSelectorAgainst(
   structures: readonly SceneStructureRecord[],
   selector: StructureSelector,
 ): void {
-  const summaries = structures
-    .map(structure => structure.summary)
-    .filter((summary): summary is StructureSummary => summary !== undefined && summary.complete)
-  if (summaries.length === 0) return
+  const allSummaries = structures.map(structure => structure.summary)
+  // A structure restored from a `.molx` session has no server-side summary;
+  // validating only the other structures would reject valid selectors.
+  if (allSummaries.length === 0 || allSummaries.some(summary => summary === undefined || !summary.complete)) return
+  const summaries = allSummaries as StructureSummary[]
   const chains = [...new Set(summaries.flatMap(summary => summary.chains.map(chain => chain.id)))]
   const chainList = chains.length === 0 ? '(none)' : chains.join(', ')
   const scope = selector.structureId === undefined ? '' : ` in structure "${selector.structureId}"`
@@ -1264,6 +1618,7 @@ function validateSelectorAgainst(
     case 'ligand':
     case 'water':
     case 'ion':
+    case 'secondary-structure':
     case 'schema':
       return
   }
@@ -1306,7 +1661,10 @@ function findMolecularPath(value: unknown, depth = 0): string | undefined {
   if (depth > 5 || value === null || typeof value !== 'object') return undefined
   for (const child of Object.values(value as Record<string, unknown>)) {
     if (typeof child === 'string') {
-      if (/[\\/]/u.test(child) && formatOfFile(child) !== undefined) return child
+      // `.molx` is a session archive, not a `MolFormat`, but the host still
+      // passes its absolute path in `_meta`. Accept it here so the file-tree
+      // entrypoint can resolve a session outside the workspace root.
+      if (/[\\/]/u.test(child) && (formatOfFile(child) !== undefined || isMolxFile(child))) return child
       continue
     }
     const found = findMolecularPath(child, depth + 1)
@@ -1405,6 +1763,42 @@ function describeStyle(args: {
   return `Applied ${style}${mode} to ${describeSelector(normalizeSelector(args.target))}.`
 }
 
+/**
+ * Resolve a numeric measurement from the live viewer.
+ *
+ * The command itself is already appended; an inspection failure only omits the
+ * optional number, it never removes the measurement from the scene.
+ */
+async function measureValue(
+  inspects: InspectHub,
+  store: SceneStore,
+  scene: SceneSnapshot,
+  targets: readonly StructureSelector[],
+  kind: 'distance' | 'angle' | 'dihedral',
+  timeoutMs: number,
+  signal: AbortSignal,
+): Promise<number | undefined> {
+  try {
+    const pending = targets.map(target => inspects.enqueue(scene.sceneId, {
+      target,
+      detail: 'residues',
+    }))
+    store.wake()
+    const answers = await Promise.all(pending.map(request =>
+      inspects.wait(request.queryId, timeoutMs, signal)))
+    const centers: Point[] = []
+    for (const answer of answers) {
+      if (!answer.ok) return undefined
+      const center = centerOf(answer.result)
+      if (center === undefined) return undefined
+      centers.push(center)
+    }
+    return measurementValue(kind, centers)
+  } catch {
+    return undefined
+  }
+}
+
 function describeSelector(value: { readonly kind: string } & Record<string, unknown>): string {
   const scope = typeof value.structureId === 'string' ? ` in structure ${value.structureId}` : ''
   switch (value.kind) {
@@ -1412,18 +1806,20 @@ function describeSelector(value: { readonly kind: string } & Record<string, unkn
     case 'residue': return `residue ${String(value.chain ?? '')}${String(value.index)}${scope}`.trim()
     case 'residues': return `residues ${String(value.chain ?? '')}${String(value.start)}-${String(value.end)}${scope}`.trim()
     case 'comp': return `residues named ${String(value.compId)}${scope}`
+    case 'secondary-structure': return `${String(value.value) === 'sheet' ? 'beta sheet' : 'helix'} residues${scope}`
     default: return `${value.kind}${scope}`
   }
 }
 
-function describeFile(file: ResolvedMoleculeFile): string {
+function describeFile(file: ResolvedMoleculeFile, summaryOverride?: StructureSummary): string {
   const head = `<structure path="${escapeAttribute(file.absolutePath)}" format="${file.format}" bytes="${file.bytes.byteLength}">`
   let summary: StructureSummary
   try {
-    summary = summarizeStructure({ data: file.bytes, format: file.format, label: file.label })
+    summary = summaryOverride ?? summarizeStructure({ data: file.bytes, format: file.format, label: file.label })
   } catch {
     return `${head}\n(summary unavailable for this format; the viewer can still render it)\n</structure>`
   }
+  summary = classifySummaryForDisplay(file.format, summary)
   const chains = summary.chains.length === 0
     ? '(none)'
     : summary.chains
@@ -1441,6 +1837,31 @@ function describeFile(file: ResolvedMoleculeFile): string {
     `ligands: ${ligands}`,
     '</structure>',
   ].join('\n')
+}
+
+/**
+ * BCIF is renderable but not summarizable from its bytes by core. For an RCSB
+ * BCIF download, read the matching mmCIF once so `mol_fetch` can still return a
+ * useful summary; the saved artifact remains the requested BCIF file.
+ */
+async function summarizeBcifCounterpart(
+  source: ResolvedSource,
+  options: MolToolOptions,
+  signal: AbortSignal,
+): Promise<StructureSummary | undefined> {
+  if (source.sourceDb !== 'rcsb-bcif') return undefined
+  const url = `https://files.rcsb.org/download/${source.entryId.toUpperCase()}.cif`
+  try {
+    const fetchImpl = options.fetchImpl ?? fetch
+    const abort = AbortSignal.any([signal, AbortSignal.timeout(options.fetchTimeoutMs)])
+    const response = await fetchImpl(url, { signal: abort })
+    if (!response.ok) return undefined
+    const bytes = new Uint8Array(await response.arrayBuffer())
+    if (bytes.byteLength > options.maxFileBytes) return undefined
+    return summarizeStructure({ data: bytes, format: 'mmcif' })
+  } catch {
+    return undefined
+  }
 }
 
 function formatInterface(label: string, result: InterfaceResult): string {
@@ -1479,4 +1900,21 @@ async function saveCapture(root: string, captureId: string, png: Uint8Array): Pr
   const file = join(directory, `mol4agent-${Date.now()}-${captureId.slice(0, 8)}.png`)
   await writeFile(file, png)
   return file
+}
+
+function messageOf(reason: unknown): string {
+  return reason instanceof Error ? reason.message : String(reason)
+}
+
+/** Serve one scene's native `.molx` bytes to the app. */
+function sessionResource(store: SceneStore, href: string, sceneId: string) {
+  const bytes = store.sessionBytes(sceneId)
+  if (bytes === undefined) throw new Error(`session scene ${sceneId} has no importable session`)
+  return {
+    contents: [{
+      uri: href,
+      mimeType: 'application/zip',
+      blob: Buffer.from(bytes).toString('base64'),
+    }],
+  }
 }

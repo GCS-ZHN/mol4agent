@@ -17,6 +17,9 @@ into a 3D page that humans can preview and agents can operate directly.
   and select each structure independently by id, compare two selections with
   the read-only `mol_tmscore`, and read the running viewer's residues,
   coordinates, styles, and visible colors with `mol_inspect`.
+- **Native Mol* sessions**: save the live scene as a portable `.molx` file and
+  restore it later or in another panel (structures, styles, camera,
+  measurements, labels, selections), through Mol*'s own session format.
 - **Agent-initiated open**: naming a file opens its structure preview
   automatically.
 - **Cross-harness**: rendering and the command protocol live in
@@ -68,10 +71,10 @@ viewer.load({ data: bytes, format: 'pdb', label: '1crn.pdb' })
 
 | Package | Purpose | Status |
 |---|---|---|
-| [`@gcszhn/mol4agent-core`](packages/core) | Harness-neutral Mol* engine, command protocol, selectors, byte summaries, database source plans, multi-structure scenes, superposition, PNG capture | Implemented; verified with real 1CRN/1ATP/aspirin and a 7CZD/4ZQK multi-structure alignment |
-| [`@gcszhn/mol4agent-deepseekharness`](packages/deepseek-harness) | DSH adapter: right-sidebar document preview, session projection, `mol_*` tools, screenshot delivery | Implemented and installed in the Desktop profile |
-| [`@gcszhn/mol4agent-chatgpt`](packages/chatgpt) | ChatGPT/Codex adapter: MCP App viewer, `mol_*` tools, long-poll scene updates, screenshot round trip | Implemented; local marketplace install, protocol tests, and a real MCP Apps smoke test |
-| [`@gcszhn/mol4agent-opencode`](packages/opencode) | OpenCode 2.2+ adapter: side-panel Mol* viewer, `mol_*` tools, RPC scene updates, screenshot round trip | Implemented; server + GUI verified end-to-end in the OpenCode desktop app (2.3.0) |
+| [`@gcszhn/mol4agent-core`](packages/core) | Harness-neutral Mol* engine, command protocol, selectors, byte summaries, database source plans, multi-structure scenes, superposition, native `.molx` sessions, PNG capture | Implemented; verified with real 1CRN/1ATP/aspirin and a 7CZD/4ZQK multi-structure alignment |
+| [`@gcszhn/mol4agent-deepseekharness`](packages/deepseek-harness) | DSH adapter: right-sidebar document preview, session projection, `mol_*` tools, screenshot delivery, native `.molx` open/export | Implemented and installed in the Desktop profile |
+| [`@gcszhn/mol4agent-chatgpt`](packages/chatgpt) | ChatGPT/Codex adapter: MCP App viewer, `mol_*` tools, long-poll scene updates, screenshot round trip, native `.molx` sessions | Implemented; local marketplace install, protocol tests, and a real MCP Apps smoke test |
+| [`@gcszhn/mol4agent-opencode`](packages/opencode) | OpenCode 2.2+ adapter: side-panel Mol* viewer, `mol_*` tools, RPC scene updates, screenshot round trip, native `.molx` sessions | Implemented; server + GUI verified end-to-end in the OpenCode desktop app (2.3.0) |
 
 ## Quick start (DSH Desktop)
 
@@ -90,10 +93,10 @@ also be listed in `dsh.profile.bundles` in that profile's `package.json`; the
 DSH Plugin manager does this when it installs/enables a bundle. Restart DSH after
 installing or updating the Host bundle.
 
-npm form (0.4.1, published):
+npm form (0.5.0, published):
 
 ```sh
-dsh plugin --profile desktop add @gcszhn/mol4agent-deepseekharness@0.4.1
+dsh plugin --profile desktop add @gcszhn/mol4agent-deepseekharness@0.5.0
 ```
 
 Remove with `dsh plugin --profile desktop remove @gcszhn/mol4agent-deepseekharness`

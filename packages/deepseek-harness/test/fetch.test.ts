@@ -9,6 +9,7 @@ import {
   SourceFetchError,
   downloadMoleculeSource,
   resolveFetchTarget,
+  summarizeBcifCounterpart,
 } from '../src/host/fetch.ts'
 
 // A real absolute cwd on the running platform, so `resolve`/`join` produce the
@@ -221,4 +222,51 @@ test('propagates cancellation instead of wrapping it', async () => {
     }),
     (error: unknown) => error instanceof Error && error.name === 'AbortError',
   )
+})
+
+test('summarizes an RCSB BCIF download from the matching mmCIF', async () => {
+  const cif = await readFile(new URL('../../../fixtures/1crn.cif', import.meta.url))
+  const requests: string[] = []
+  const summary = await summarizeBcifCounterpart({
+    source: resolveSource({ entryId: '1crn', sourceDb: 'rcsb-bcif' }),
+    maxBytes: 64 * 1024 * 1024,
+    signal: abortSignal(),
+    fetchImpl: async input => {
+      requests.push(String(input))
+      return new Response(cif, { status: 200 })
+    },
+  })
+  assert.equal(summary?.residueCount, 46)
+  assert.equal(summary?.atomCount, 327)
+  assert.deepEqual(requests, ['https://files.rcsb.org/download/1CRN.cif'])
+})
+
+test('BCIF summary is skipped for other sources and tolerates a failed counterpart', async () => {
+  let called = 0
+  const fetchImpl: typeof fetch = async () => {
+    called += 1
+    return new Response('not found', { status: 404 })
+  }
+
+  assert.equal(
+    await summarizeBcifCounterpart({
+      source: resolveSource({ entryId: '1crn' }),
+      maxBytes: 1024,
+      signal: abortSignal(),
+      fetchImpl,
+    }),
+    undefined,
+  )
+  assert.equal(called, 0)
+
+  assert.equal(
+    await summarizeBcifCounterpart({
+      source: resolveSource({ entryId: '1crn', sourceDb: 'rcsb-bcif' }),
+      maxBytes: 1024,
+      signal: abortSignal(),
+      fetchImpl,
+    }),
+    undefined,
+  )
+  assert.equal(called, 1)
 })

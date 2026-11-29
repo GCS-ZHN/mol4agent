@@ -1,5 +1,5 @@
 /** Selector compilation: protocol selectors to Mol* schemas/queries. @module @gcszhn/mol4agent-core/select */
-import { StructureElement } from 'molstar/lib/mol-model/structure.js'
+import { StructureElement, StructureProperties, Unit, type Structure } from 'molstar/lib/mol-model/structure.js'
 import { StructureSelectionQueries } from 'molstar/lib/mol-plugin-state/helpers/structure-selection-query.js'
 import type { Expression } from 'molstar/lib/mol-script/language/expression'
 import type { ElementSchema, StructureSelector } from './protocol.ts'
@@ -56,6 +56,8 @@ export function compileSelector(selector: StructureSelector): CompiledSelector {
     }
     case 'comp':
       return { elements: { label_comp_id: selector.compId } }
+    case 'secondary-structure':
+      return query(selector.value === 'helix' ? StructureSelectionQueries.helix : StructureSelectionQueries.beta)
     case 'schema':
       return { elements: selector.schema }
   }
@@ -65,6 +67,32 @@ export function compileSelector(selector: StructureSelector): CompiledSelector {
 export function selectorSchema(selector: StructureSelector): ElementSchema | undefined {
   const compiled = compileSelector(selector)
   return 'elements' in compiled ? compiled.elements : undefined
+}
+
+/**
+ * A static expression for selectors whose dynamic expression is not stable
+ * across a model rebuild.
+ *
+ * `secondary-structure` is a custom-property query; once its component is
+ * created, a later model update may lose the representation. Resolve the
+ * current SS residues to concrete chain/seq schema items so the component is
+ * rebuilt from static identity instead.
+ */
+export function staticSelectorExpression(selector: StructureSelector, structure: Structure): Expression | undefined {
+  if (selector.kind !== 'secondary-structure') return undefined
+  const loci = StructureElement.Loci.fromExpression(structure, selectorExpression(selector))
+  const seen = new Set<string>()
+  const items: ElementSchema[] = []
+  StructureElement.Loci.forEachLocation(loci, loc => {
+    if (!Unit.isAtomic(loc.unit)) return
+    const chain = StructureProperties.chain.auth_asym_id(loc)
+    const seqId = StructureProperties.residue.auth_seq_id(loc)
+    const key = `${chain}|${seqId}`
+    if (seen.has(key)) return
+    seen.add(key)
+    items.push({ auth_asym_id: chain, auth_seq_id: seqId })
+  })
+  return items.length === 0 ? undefined : StructureElement.Schema.toExpression({ items } as never)
 }
 
 /** The Mol* expression equivalent of a selector, for direct Loci lookups. */
@@ -105,6 +133,7 @@ export function describeSelector(selector: StructureSelector): string {
     case 'residue': return `residue ${selector.chain ?? ''}${selector.index}`
     case 'residues': return `residues ${selector.chain ?? ''}${selector.start}-${selector.end}`
     case 'comp': return `comp ${selector.compId}`
+    case 'secondary-structure': return `${selector.value === 'sheet' ? 'beta sheet' : 'helix'} residues`
     case 'schema': return 'custom schema'
   }
 }

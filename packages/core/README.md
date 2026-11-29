@@ -40,7 +40,7 @@ pnpm add @gcszhn/mol4agent-core molstar
 pnpm add react
 ```
 
-The package is published on npm as `@gcszhn/mol4agent-core@0.4.1`; inside this
+The package is published on npm as `@gcszhn/mol4agent-core@0.5.0`; inside this
 monorepo, pnpm links the workspace copy instead. `molstar` and `react` are peer
 dependencies. The DSH adapter bundles Mol* into a single client script; a plain
 web app can use the package directly.
@@ -61,9 +61,11 @@ Package `exports` point at `lib`, and the npm `files` allowlist includes only
 | Import | Exports |
 |---|---|
 | `@gcszhn/mol4agent-core` | `createMolViewer`, protocol types, format helpers, source helpers, `summarizeStructure`, `compileSelector`, `selectorSchema`, inspection helpers (`buildInspectResult`, `kindOfEntity`, `countCompIds`) |
-| `@gcszhn/mol4agent-core/protocol` | `MOL_FORMATS`, `StructureData`, `MolCommand`, `StructureSelector`, `StructureSummary`, `InspectRequest` / `InspectResult` / `InspectTarget`, `Mol4AgentError`, `parseColor` / `formatColor` / `COLOR_SYNTAX`, and the `isMolFormat` / `isStructureData` / `isMolCommandOp` / `isPresetName` / `isInspectDetail` guards |
+| `@gcszhn/mol4agent-core/protocol` | `MOL_FORMATS`, `StructureData`, `MolCommand`, `StructureSelector`, `StructureSummary`, `SessionImportResult`, `InspectRequest` / `InspectResult` / `InspectTarget`, `Mol4AgentError`, `parseColor` / `formatColor` / `COLOR_SYNTAX`, and the `isMolFormat` / `isStructureData` / `isMolCommandOp` / `isPresetName` / `isInspectDetail` guards |
 | `@gcszhn/mol4agent-core/parse` | `summarizeStructure`, `summarizePdbLike`, `summarizeCif`, `summarizeSdf`, `summarizeMol2`, `summarizeXyz`, `summarizeGro` |
 | `@gcszhn/mol4agent-core/sources` | `SOURCE_DATABASES`, `SOURCE_DATABASE_INFO`, `resolveSource`, `normalizeSourceDb`, `readSourceIndexField`, and the `isSourceDatabase` guard |
+| `@gcszhn/mol4agent-core/measure` | `Point`, `centerOf`, `distance`, `angle`, `dihedral`, `measurementValue`, `measurementUnit` |
+| `@gcszhn/mol4agent-core/summary` | `classifySummaryForDisplay` |
 | `@gcszhn/mol4agent-core/react` | `Mol4AgentViewer`, `Mol4AgentViewerHandle`, `Mol4AgentScene` |
 
 ## `createMolViewer`
@@ -105,12 +107,15 @@ stylesheet once per viewer and removes it on `dispose()`.
 
 | Method | Signature | Meaning |
 |---|---|---|
-| `load` | `(data: StructureData, options?: { preset?: string; id?: string }) => Promise<StructureSummary>` | Replace the displayed scene. Clears previous structures, components, and measurements. Text formats passed as bytes are UTF-8 decoded; `binary` is respected. `preset` defaults to `default`; built-ins are `default`, `auto`, `illustrative`, `atomic-detail`, `polymer-and-ligand`, or an adapter-registered preset name. `id` defaults to `structure`. |
-| `addStructure` | `(data: StructureData, options?: { preset?: string; id?: string }) => Promise<LoadedStructure>` | Add another structure without clearing the scene. The id must be unique; when omitted it becomes `structure-2`, `structure-3`, ... |
+| `load` | `(data: StructureData, options?: { preset?: string; id?: string; model?: number }) => Promise<StructureSummary>` | Replace the displayed scene. Clears previous structures, components, and measurements. Text formats passed as bytes are UTF-8 decoded; `binary` is respected. `preset` defaults to `default`; built-ins are `default`, `auto`, `illustrative`, `atomic-detail`, `polymer-and-ligand`, or an adapter-registered preset name. `id` defaults to `structure`; `model` is the zero-based initial model/frame. |
+| `addStructure` | `(data: StructureData, options?: { preset?: string; id?: string; model?: number }) => Promise<LoadedStructure>` | Add another structure without clearing the scene. The id must be unique; when omitted it becomes `structure-2`, `structure-3`, ... |
 | `removeStructure` | `(id: string) => Promise<void>` | Remove one structure and its components |
+| `setModel` | `(structureId: string, model: number) => Promise<ModelPosition>` | Switch one structure to a zero-based model/frame; representations, colours, camera, and the rest of the scene stay intact. See [Models and frames](#models-and-frames). |
 | `listStructures` | `() => readonly LoadedStructure[]` | Structures in the scene, in load order |
 | `summary` | `() => StructureSummary \| undefined` | Summary of the most recently loaded structure |
-| `inspect` | `(request?: InspectRequest) => InspectResult` | Read the loaded structure and the way Mol* currently draws it; read-only, see [Inspection](#inspection) |
+| `exportSession` | `() => Promise<Uint8Array>` | Serialize the live viewer to native Mol* `.molx` bytes; see [Sessions](#sessions-molx) |
+| `importSession` | `(data: Uint8Array) => Promise<SessionImportResult>` | Restore native Mol* `.molx` bytes, replacing the scene; returns the restored structures and ids |
+| `inspect` | `(request?: InspectRequest) => InspectResult` | Read the loaded structure and the way Mol* currently draws it; for one trajectory it also reports `model` (zero-based) and `modelCount`. Read-only, see [Inspection](#inspection) |
 | `tmScore` | `(request: TmScoreRequest) => TmScoreResult` | Compute TM-align RMSD/TM-score for two selections without moving either; read-only |
 | `execute` | `(command: MolCommand) => Promise<CommandResult>` | Run one command; failures are returned as `{ ok: false, code, message }` |
 | `apply` | `(commands: readonly MolCommand[]) => Promise<readonly CommandResult[]>` | Run commands in order |
@@ -213,6 +218,10 @@ Examples:
 }
 ```
 
+`licorice` is a mol4agent alias for a **bond-only** representation: it uses
+ball-and-stick with the sphere visuals disabled. `ball-and-stick` keeps the
+atom spheres. Mol* has no separate native `licorice`/`stick` provider.
+
 ### Colours
 
 `color` selects a Mol* colour **theme** (`chain-id`, `element-symbol`, ...).
@@ -250,7 +259,8 @@ type CommandResult =
 Error codes: `INVALID_COMMAND`, `UNSUPPORTED_FORMAT`, `UNSUPPORTED_REPRESENTATION`,
 `REPRESENT_FAILED`, `NO_STRUCTURE`, `LOAD_FAILED`, `CAPTURE_FAILED`,
 `SUMMARY_UNSUPPORTED`, `UNSUPPORTED_SOURCE`, `INVALID_ENTRY_ID`, `DISPOSED`,
-`UNKNOWN_STRUCTURE`, `DUPLICATE_STRUCTURE_ID`, `ALIGN_FAILED`, `TM_SCORE_FAILED`.
+`UNKNOWN_STRUCTURE`, `DUPLICATE_STRUCTURE_ID`, `ALIGN_FAILED`, `TM_SCORE_FAILED`,
+`SESSION_EXPORT_FAILED`, `SESSION_IMPORT_FAILED`.
 
 ## Selectors
 
@@ -288,7 +298,13 @@ import { compileSelector, selectorSchema } from '@gcszhn/mol4agent-core'
 
 const compiled = compileSelector({ kind: 'ligand' })
 const schema = selectorSchema({ kind: 'residues', chain: 'A', start: 10, end: 25 })
+const sheets = compileSelector({ kind: 'secondary-structure', value: 'sheet' })
 ```
+
+`secondary-structure` supports `helix` and `sheet`; it reuses Mol*'s own
+helix/beta selection queries. The viewer attaches Mol*'s
+`SecondaryStructureProvider` to loaded structures, so this is read from the
+live structure rather than a separate PDB parse.
 
 ## Inspection
 
@@ -325,8 +341,9 @@ const selected = viewer.inspect({ target: { kind: 'selection' }, detail: 'residu
 | `limit?` | Residue-row budget, default `DEFAULT_INSPECT_LIMIT` (200). Totals and counts always cover the whole target; `truncated` says whether rows were dropped. |
 
 `InspectResult` fields: `target`, `detail`, `atoms`, `residues`, `chains`,
-`models`, `counts`, `residueRows?`, `styles`, `appearance?`, `selection?`,
-`focus?`, `truncated`. `counts` is always present and always complete: it
+`models`, `model?`, `modelCount?`, `secondaryStructureCounts?`, `counts`,
+`residueRows?`, `styles`, `appearance?`, `selection?`, `focus?`, `truncated`.
+Residue rows also carry `secondaryStructure?` for polymer residues. `counts` is always present and always complete: it
 answers "how many waters / Cys / ligands" in the default call.
 
 Rows carry structure identity (`chain`, `seqId` = auth numbering, `labelSeqId`,
@@ -366,6 +383,70 @@ resolved yet.
 `inspect` throws `Mol4AgentError` with `NO_STRUCTURE` when nothing is loaded. An
 empty selection or focus is a valid empty result. Low-resolution coarse
 (sphere/gaussian) units have no atom hierarchy and are not listed.
+
+## Models and frames
+
+A multi-model PDB/mmCIF is one structure with several trajectory frames. The
+displayed model is `ms-plugin.model-from-trajectory`'s zero-based `modelIndex`,
+not a separate structure: switching it changes only the model-dependent
+coordinates, so representations, colours, visibility, camera, measurements,
+and the tab stay intact.
+
+```ts
+const position = await viewer.setModel('structure', 4)
+// { model: 4, modelCount: 10 }
+```
+
+`load(..., { model })` and `addStructure(..., { model })` choose the initial
+model directly. The `model` command has the same effect and is replayable:
+
+```ts
+await viewer.execute({ op: 'model', structureId: 'structure', model: 7 })
+```
+
+`mol_inspect` reports the current `model` and `modelCount`; `mol_info` still
+reports the whole file's `modelCount` and atom count. Model switching does not
+create a second structure or a snapshot.
+
+## Sessions (`.molx`)
+
+`exportSession()` and `importSession()` expose Mol*'s **native** session
+workflow. They do not replay the command log and they do not write a state-only
+`.molj`: `exportSession` calls Mol*'s snapshot serializer with
+`{ type: 'molx' }`, so the archive contains `state.json` plus the input data
+Mol* attached to the state (locally opened structures included). Import
+validates the archive, installs its assets, and calls Mol*'s
+`setStateSnapshot`, restoring representations, colours, visibility, camera,
+measurements, labels, selections, and multiple structures.
+
+```ts
+const bytes = await viewer.exportSession()
+// ... write bytes anywhere the adapter allows (.molx) ...
+
+const restored = await viewer.importSession(bytes)
+// restored: { format: 'molx', version: '5.13.1', size, structures: LoadedStructure[] }
+```
+
+The format is an adapter concern: core only accepts or returns bytes. A
+mol4agent-written session preserves each structure's agent-facing id and
+`MolFormat`, because core tags structure transforms with
+`mol4agent-structure-id:` / `mol4agent-structure-format:`; the next viewer
+recovers them in hierarchy order. A session saved by plain Mol* has no tags, so
+its structures get deterministic ids (`structure`, `structure-2`, ...) and the
+format inferred from the parser that built each one. Import replaces the current
+scene; a failed or external session never leaves a half-restored hierarchy.
+Corrupt archives, missing `state.json`, empty snapshots, and restore failures
+raise `SESSION_IMPORT_FAILED`; a missing structure makes export fail with
+`NO_STRUCTURE`, and serialization failures raise `SESSION_EXPORT_FAILED`.
+
+A restored `.molx` brings Mol* snapshot entries with it. When the session has
+one entry, the viewer hides Mol*'s top-left snapshot selector (the
+`[1/1] <timestamp>` control); sessions with multiple entries keep the native
+selector, paging, and playback controls.
+
+Mol*'s official UI already offers **Save Session** / **Open** for `.molx` in
+the viewport's Screenshot / State panel; adapters use these APIs for their
+agent tools and can expose their own download/upload path.
 
 ## Summaries
 
@@ -518,8 +599,8 @@ sequenceDiagram
 
 ## Status
 
-- `protocol`, `formats`, `parse/*`, `sources`, `viewer`, `select`, `react` are
-  implemented and typechecked.
+- `protocol`, `formats`, `parse/*`, `sources`, `viewer`, `select`, `session`,
+  `react` are implemented and typechecked.
 - Verified in headless Chrome + SwiftShader with real 1CRN PDB/CIF, 1ATP, and a
   PubChem aspirin SDF: official UI, load, cartoon/polymer-and-ligand, ligand
   highlight, focus, and PNG capture.

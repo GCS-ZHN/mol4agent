@@ -66,9 +66,14 @@ APIs, but **molecular behavior must be consistent**:
    viewer state across document tabs; return a PNG through the tool result, or
    an explicit saved path.
 6. **Reliable boundaries.** Core receives bytes plus an explicit format only;
-   paths, suffix detection, authorization, IO, sessions, and UI belong to
-   adapters. Errors are structured and model-actionable; never dump a whole
+   paths, suffix detection, authorization, IO, harness sessions, and UI belong
+   to adapters. Errors are structured and model-actionable; never dump a whole
    structure file as plain text.
+7. **Portable sessions.** Every adapter exports Mol*'s native `.molx` session
+   and opens/restores it through its normal structure-open path (`mol_open` and,
+   where available, the file preview), as an independent tab. Core serializes
+   and restores bytes through Mol*'s own session format; each adapter owns file
+   selection, reads, and downloads.
 
 A new selector/command/tool is a cross-package change: core semantics, every
 adapter, the prompt, and the relevant READMEs must be updated together.
@@ -90,7 +95,10 @@ surface; adapter-specific APIs and limits stay in that adapter's README.
   remount the viewer, copy commands into another tab, or deliver a capture as
   another tab's. Only host services such as the light/dark theme are shared. An
   adapter may cap retained viewers (DSH: LRU 2) and must evict them without
-  touching the active tab.
+  touching the active tab. Restoring a `.molx` session is an explicit scene
+  replacement for that tab: the restored structures, camera pose, styles,
+  measurements, and labels belong to the tab and must survive a later tab
+  switch.
 - **Human open and preview mode.** Structure preview is the default for a
   supported molecular file. The host's existing **Open with** affordance can
   switch that tab to plain text/code (binary-only formats such as BCIF have no
@@ -155,6 +163,8 @@ not fork.
   harness dependency.
 - Provides stable command, selector, style, summary, and capture semantics;
   commands are JSON-serializable and replayable.
+- Serializes and restores native Mol* `.molx` sessions as bytes; files and
+  download/upload UX stay in adapters.
 - Uses the official Mol* UI and controls; no custom toolbar or second rendering
   stack.
 - Types, command tables, and selector tables live in the
@@ -270,17 +280,19 @@ See the [ChatGPT README](../packages/chatgpt/README.md).
 - **core**: protocol, official Mol* UI viewer, selectors, summaries,
   per-selection styling, multi-structure scenes (`addStructure` /
   `removeStructure` / `listStructures`), Mol*-based superposition
-  (`align` via TM-align or sequence), read-only `tmScore` comparison, and PNG
-  capture are implemented.
+  (`align` via TM-align or sequence), read-only `tmScore` comparison, native
+  `.molx` session export/import, and PNG capture are implemented.
 - **DSH adapter**: document preview, agent tools, session projection, screenshot
-  delivery, panel/theme/tab lifecycle, multi-structure scenes, and
-  `mol_align`/`mol_tmscore` are implemented.
+  delivery, panel/theme/tab lifecycle, multi-structure scenes,
+  native `.molx` export/open, and `mol_align`/`mol_tmscore` are implemented.
 - **ChatGPT/Codex adapter**: MCP App viewer, `mol_*` tools, long-poll scene
-  updates, screenshot rendezvous, local marketplace install, and the MCP
-  extension file viewer for the file tree are implemented. The per-extension
+  updates, screenshot rendezvous, native `.molx` export/open, local
+  marketplace install, and the MCP extension file viewer for the file tree are
+  implemented. The per-extension
   permission and one-active-scene limits are in its README.
 - **OpenCode adapter**: side-panel Mol* viewer, `mol_*` tools, RPC scene
-  updates, screenshot rendezvous, and pick-file open are implemented. It needs
+  updates, screenshot rendezvous, native `.molx` export/open, and pick-file
+  open are implemented. It needs
   `@opencode/plugin` 2.2.0+ (the `./gui` window API; verified on 2.3.0). Remote
   (SSH) sessions are supported when the plugin is installed on both the desktop
   and the server: the GUI routes every RPC call to the session's own server, so

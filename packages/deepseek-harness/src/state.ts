@@ -33,6 +33,8 @@ export interface MolSceneState {
   readonly path: string
   readonly format: MolFormat
   readonly label: string
+  /** Initial zero-based model index for a multi-model structure. */
+  readonly model?: number
   /**
    * Structures loaded into this scene. The primary structure is first; extra
    * entries were added with `mol_add_structure`. Older projections without this
@@ -41,6 +43,19 @@ export interface MolSceneState {
   readonly structures?: readonly MolSceneStructure[]
   /** Commands applied after the bytes load, in order. */
   readonly commands: readonly MolCommand[]
+  /**
+   * Native Mol* session this tab was restored from, when opening a `.molx` succeeded. The client imports these bytes on mount instead of loading
+   * `path` as a structure; commands then replay on top of the imported scene.
+   */
+  readonly sessionImport?: MolSceneSessionImport
+}
+
+/** A `.molx` session restored into one tab page. */
+export interface MolSceneSessionImport {
+  /** Canonical path of the `.molx` file the agent asked to import. */
+  readonly path: string
+  /** Tool call that produced the import; used to avoid importing twice. */
+  readonly callId: string
 }
 
 /** One alignment waiting for the browser's metrics. */
@@ -50,6 +65,21 @@ export interface MolPendingAlign {
   /** Index of the align command in the tab's cumulative command list. */
   readonly commandIndex: number
 }
+
+/** One model/frame switch waiting for the browser's command result. */
+export interface MolPendingModel {
+  readonly callId: string
+  readonly path: string
+  /** Index of the model command in the tab's cumulative command list. */
+  readonly commandIndex: number
+  readonly structureId: string
+  readonly model: number
+}
+
+/** The browser's answer to one queued model switch. */
+export type MolModelAnswer =
+  | { readonly ok: true; readonly model: number; readonly modelCount: number }
+  | { readonly ok: false; readonly message: string }
 
 /** One TM-score calculation waiting for the browser's answer. */
 export interface MolPendingTmScore {
@@ -92,6 +122,47 @@ export type MolInspectAnswer =
   | { readonly ok: true; readonly result: InspectResult }
   | { readonly ok: false; readonly message: string }
 
+/** One `.molx` opened through `mol_open`; used to roll back a failed restore. */
+export interface MolPendingSessionOpen {
+  readonly callId: string
+  readonly path: string
+  /** Whether the tab existed before this open (then `previous` is its scene). */
+  readonly existed: boolean
+  readonly previous?: MolSceneState
+  readonly previousActive: string | null
+}
+
+/** One `.molx` export waiting for the browser to serialize the live viewer. */
+export interface MolPendingSessionExport {
+  readonly callId: string
+  /** Scene path this export belongs to; only that tab serializes. */
+  readonly path: string
+}
+
+/** One `.molx` import waiting for the browser to restore the session. */
+export interface MolPendingSessionImport {
+  readonly callId: string
+  /** Scene path this import replaces; only that tab restores. */
+  readonly path: string
+  /** Canonical workspace path of the `.molx` file. */
+  readonly sourcePath: string
+}
+
+/** The browser's answer to one queued session export. */
+export type MolSessionExportAnswer =
+  | { readonly ok: true; readonly data: string; readonly size: number }
+  | { readonly ok: false; readonly message: string }
+
+/** The browser's answer to one queued session import. */
+export type MolSessionImportAnswer =
+  | {
+    readonly ok: true
+    readonly version: string
+    readonly size: number
+    readonly structures: readonly MolSceneStructure[]
+  }
+  | { readonly ok: false; readonly message: string }
+
 /** Whole client-visible projection value. */
 export interface MolSessionState {
   readonly revision: number
@@ -104,8 +175,15 @@ export interface MolSessionState {
   readonly pending: Readonly<Record<string, MolPendingCapture>>
   /** Align calls waiting for the browser to report RMSD/TM-score. */
   readonly pendingAligns: Readonly<Record<string, MolPendingAlign>>
+  readonly pendingModels: Readonly<Record<string, MolPendingModel>>
   readonly pendingTmScores: Readonly<Record<string, MolPendingTmScore>>
   readonly inspecting: Readonly<Record<string, MolPendingInspect>>
+  /** Native Mol* session exports waiting for the browser. */
+  readonly pendingExports: Readonly<Record<string, MolPendingSessionExport>>
+  /** Native Mol* session imports waiting for the browser. */
+  readonly pendingImports: Readonly<Record<string, MolPendingSessionImport>>
+  /** `.molx` opens that created/replaced a tab and can be rolled back on failure. */
+  readonly pendingSessionOpens: Readonly<Record<string, MolPendingSessionOpen>>
 }
 
 declare module '@deepseek-ai/dsh-session-projection/types' {
@@ -164,6 +242,10 @@ export const EMPTY_MOL_STATE: MolSessionState = {
   active: null,
   pending: {},
   pendingAligns: {},
+  pendingModels: {},
   pendingTmScores: {},
   inspecting: {},
+  pendingExports: {},
+  pendingImports: {},
+  pendingSessionOpens: {},
 }

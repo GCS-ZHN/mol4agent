@@ -36,6 +36,17 @@ export const Mol4Agent = Rpc.define({
                 binary: { type: 'boolean' },
                 revision: { type: 'integer' },
                 commands: { type: 'array', items: {} },
+                model: { type: 'integer' },
+                session: {
+                  type: 'object',
+                  properties: {
+                    id: { type: 'string' },
+                    version: { type: 'string' },
+                    size: { type: 'integer' },
+                  },
+                  required: ['id', 'size'],
+                  additionalProperties: false,
+                },
                 structures: {
                   type: 'array',
                   items: {
@@ -104,6 +115,110 @@ export const Mol4Agent = Rpc.define({
           data: { type: 'string' },
         },
         required: ['sceneId', 'structureId', 'format', 'label', 'binary', 'data'],
+        additionalProperties: false,
+      },
+    },
+    fetchSession: {
+      input: {
+        type: 'object',
+        properties: { sceneId: { type: 'string' }, sessionID: { type: 'string' } },
+        required: ['sceneId'],
+        additionalProperties: false,
+      },
+      output: {
+        type: 'object',
+        properties: {
+          sceneId: { type: 'string' },
+          sessionId: { type: 'string' },
+          version: { type: 'string' },
+          size: { type: 'integer' },
+          data: { type: 'string' },
+        },
+        required: ['sceneId', 'sessionId', 'size', 'data'],
+        additionalProperties: false,
+      },
+    },
+    deliverSessionExport: {
+      input: {
+        type: 'object',
+        properties: { exportId: { type: 'string' }, data: { type: 'string' } },
+        required: ['exportId', 'data'],
+        additionalProperties: false,
+      },
+      output: { type: 'object', properties: { ok: { type: 'boolean' } }, required: ['ok'], additionalProperties: false },
+    },
+    failSessionExport: {
+      input: {
+        type: 'object',
+        properties: { exportId: { type: 'string' }, message: { type: 'string' } },
+        required: ['exportId', 'message'],
+        additionalProperties: false,
+      },
+      output: { type: 'object', properties: {}, additionalProperties: false },
+    },
+    deliverSessionImport: {
+      input: {
+        type: 'object',
+        properties: {
+          sessionID: { type: 'string' },
+          sceneId: { type: 'string' },
+          sessionId: { type: 'string' },
+          version: { type: 'string' },
+          size: { type: 'integer' },
+          structures: {
+            type: 'array',
+            items: {
+              type: 'object',
+              properties: {
+                id: { type: 'string' },
+                label: { type: 'string' },
+                format: { type: 'string' },
+                path: { type: 'string' },
+              },
+              required: ['id', 'label', 'format'],
+              additionalProperties: false,
+            },
+          },
+        },
+        required: ['sceneId', 'sessionId', 'size', 'structures'],
+        additionalProperties: false,
+      },
+      output: { type: 'object', properties: { ok: { type: 'boolean' } }, required: ['ok'], additionalProperties: false },
+    },
+    failSessionImport: {
+      input: {
+        type: 'object',
+        properties: { sessionID: { type: 'string' }, sceneId: { type: 'string' }, sessionId: { type: 'string' }, message: { type: 'string' } },
+        required: ['sceneId', 'sessionId', 'message'],
+        additionalProperties: false,
+      },
+      output: { type: 'object', properties: {}, additionalProperties: false },
+    },
+    pendingSessionExports: {
+      input: {
+        type: 'object',
+        properties: { sessionID: { type: 'string' } },
+        additionalProperties: false,
+      },
+      output: {
+        type: 'object',
+        properties: {
+          exports: {
+            type: 'array',
+            items: {
+              type: 'object',
+              properties: {
+                exportId: { type: 'string' },
+                sceneId: { type: 'string' },
+                path: { type: 'string' },
+                label: { type: 'string' },
+              },
+              required: ['exportId', 'sceneId', 'path', 'label'],
+              additionalProperties: false,
+            },
+          },
+        },
+        required: ['exports'],
         additionalProperties: false,
       },
     },
@@ -181,6 +296,27 @@ export const Mol4Agent = Rpc.define({
           commandIndex: { type: 'integer' },
           ok: { type: 'boolean' },
           result: { type: 'object' },
+          message: { type: 'string' },
+        },
+        required: ['sceneId', 'commandIndex', 'ok'],
+        additionalProperties: false,
+      },
+      output: {
+        type: 'object',
+        properties: { ok: { type: 'boolean' } },
+        required: ['ok'],
+        additionalProperties: false,
+      },
+    },
+    deliverModel: {
+      input: {
+        type: 'object',
+        properties: {
+          sceneId: { type: 'string' },
+          commandIndex: { type: 'integer' },
+          ok: { type: 'boolean' },
+          model: { type: 'integer' },
+          modelCount: { type: 'integer' },
           message: { type: 'string' },
         },
         required: ['sceneId', 'commandIndex', 'ok'],
@@ -315,6 +451,20 @@ export const Mol4Agent = Rpc.define({
           open: { type: 'boolean' },
         },
         required: ['sessionID'],
+        additionalProperties: false,
+      },
+    },
+    sessionExport: {
+      schema: {
+        type: 'object',
+        properties: {
+          sessionID: { type: 'string' },
+          exportId: { type: 'string' },
+          sceneId: { type: 'string' },
+          path: { type: 'string' },
+          label: { type: 'string' },
+        },
+        required: ['sessionID', 'exportId', 'sceneId', 'path', 'label'],
         additionalProperties: false,
       },
     },

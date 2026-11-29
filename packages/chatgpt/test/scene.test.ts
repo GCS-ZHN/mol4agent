@@ -63,3 +63,33 @@ test('generated structure ids skip ids already used or removed', () => {
     'structure-4',
   )
 })
+
+test('a session import keeps the scene id and records restored structures', () => {
+  const { store, sceneId } = openStore()
+  const sessionId = 'session-1'
+  const before = store.snapshotAgent()
+  const imported = store.importAgentSession({
+    sceneId,
+    sessionId,
+    path: '/tmp/scene.molx',
+    label: 'scene.molx',
+    format: 'pdb',
+    bytes: new Uint8Array([0x50, 0x4b, 0x03, 0x04]),
+  })
+  assert.equal(imported.sceneId, sceneId)
+  assert.deepEqual(imported.structures, [])
+  assert.deepEqual(imported.session, { id: sessionId, size: 4 })
+  assert.ok((imported.revision ?? 0) > (before?.revision ?? 0))
+  assert.deepEqual(imported.commands, [])
+  assert.deepEqual(store.sessionBytes(sceneId), new Uint8Array([0x50, 0x4b, 0x03, 0x04]))
+
+  const restored = store.setImportedStructures(sceneId, sessionId, [
+    { id: 'reference', label: '1crn.pdb', format: 'pdb' },
+    { id: 'target', label: '1atp.pdb', format: 'pdb' },
+  ], '5.13.1')
+  assert.deepEqual(restored?.structures.map(structure => structure.id), ['reference', 'target'])
+  assert.equal(restored?.label, '1crn.pdb')
+  assert.equal(restored?.session?.version, '5.13.1')
+  // A stale report for an older session id is ignored.
+  assert.equal(store.setImportedStructures(sceneId, 'older', []), null)
+})

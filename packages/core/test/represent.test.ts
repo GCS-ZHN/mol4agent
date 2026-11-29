@@ -247,3 +247,21 @@ test('replace defaults to true when omitted', async t => {
   await apply(plugin, { op: 'represent', style: { type: 'line', color: 'element-symbol' } })
   assert.deepEqual(styleKey(plugin), ['mol4agent global:line/element-symbol'])
 })
+
+test('licorice maps to a stick-like ball-and-stick representation', async t => {
+  const plugin = await load('1crn.pdb')
+  t.after(() => plugin.dispose())
+  await apply(plugin, {
+    op: 'represent',
+    style: { type: 'licorice', color: 'uniform', colorParams: { value: 'red' } },
+  })
+  assert.deepEqual(styleKey(plugin), ['mol4agent global:ball-and-stick/uniform'])
+  const representation = plugin.managers.structure.hierarchy.current.structures
+    .flatMap(structure => structure.components)
+    .flatMap(component => component.representations)[0]
+  const params = representation?.cell.params?.values as {
+    type?: { name?: string; params?: { sizeFactor?: number } }
+  } | undefined
+  assert.equal(params?.type?.name, 'ball-and-stick')
+  assert.equal(params?.type?.params?.sizeFactor, 0.3)
+})

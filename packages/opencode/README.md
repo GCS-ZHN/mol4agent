@@ -10,10 +10,16 @@ side panel that the agent operates with `mol_*` tools.
   mutate the open page; `mol_info` and `mol_interface` summarize files without a
   viewer.
 - **Live-state inspection**: `mol_inspect` reads what the viewer currently shows
-  (residues, atoms, coordinates, per-component counts, representations, base
+  (residues, atoms, coordinates, per-component counts, the current zero-based
+  model index and frame count, Mol* secondary structure, representations, base
   and visible colours, and selection overlay colours) straight from the running
   Mol* page, including changes a human made by clicking or through the Mol*
-  panel. Read-only; it never parses the file or changes the scene.
+  panel. Read-only; it never parses the file, recomputes DSSP, or changes the
+  scene.
+- **Multi-model structures**: `mol_open model` selects the initial frame, and
+  `mol_model` switches a loaded structure to another zero-based frame without
+  losing representations, colours, camera, measurements, or secondary-structure
+  overlays.
 - **Multi-structure scenes**: `mol_add_structure` adds a structure to the same
   tab; selectors accept `structureId`; `mol_list_structures` and
   `mol_remove_structure` manage them.
@@ -23,6 +29,10 @@ side panel that the agent operates with `mol_*` tools.
 - **Database fetch**: `mol_fetch` downloads a structure from RCSB PDB
   (PDB/mmCIF/BinaryCIF), AlphaFold DB, PubChem, or ChEMBL and saves it on the
   session's server, ready for `mol_open`.
+- **Native Mol* sessions**: `mol_export_session` saves the active tab as a portable
+  `.molx` file (structure data, styles, camera, measurements, labels, selections);
+  `mol_open` on that path restores it in its own tab. Ctrl+P / the pick-file
+  command also open a `.molx` as a session tab.
 - **Screenshots**: `mol_capture` renders the viewport to a PNG saved under
   `.mol4agent/captures/`.
 - **Tabs keep state**: each structure has its own viewer tab; switching tabs
@@ -124,12 +134,13 @@ session is tool-only.
 
 | Tool | Behavior |
 |---|---|
-| `mol_info` | Summarize chains, residues, atoms, ligands. Does not open a viewer. |
-| `mol_inspect` | Read the live viewer: totals, per-component counts, residue rows, or per-atom rows with coordinates; representations with base/visible colours; selection/focus groups and overlays. `target` accepts any selector (optionally with `structureId`) or `{"kind":"selection"}` / `{"kind":"focus"}`; `detail` is `summary` (default), `residues`, or `atoms`; `limit` caps residue rows (default 200) without truncating totals or counts. Blocks until the panel answers. |
+| `mol_info` | Summarize chains, residues, atoms, ligands. Coordinate-only XYZ and water GRO files are reported as a small molecule/water rather than a polymer. Does not open a viewer. |
+| `mol_inspect` | Read the live viewer: totals, per-component counts, the current zero-based `model`/`modelCount`, Mol* `secondaryStructureCounts` and per-residue `secondaryStructure`, residue rows, or per-atom rows with coordinates; representations with base/visible colours; selection/focus groups and overlays. `target` accepts any selector (optionally with `structureId`, including `{"kind":"secondary-structure","value":"sheet"}`) or `{"kind":"selection"}` / `{"kind":"focus"}`; `detail` is `summary` (default), `residues`, or `atoms`; `limit` caps residue rows (default 200) without truncating totals or counts. Blocks until the panel answers. |
 | `mol_interface` | Find interface residues between two chain groups (PDB-like ATOM files). |
-| `mol_fetch` | Download a database entry (`entry_id`, `target_path`, `source_db?`) and save it on the session's server. |
-| `mol_open` | Open a structure in the side panel and make it the active scene. The primary structure id is `structure`. |
+| `mol_fetch` | Download a database entry (`entry_id`, `target_path`, `source_db?`) and save it on the session's server. RCSB BCIF also reads the matching mmCIF once to fill the returned summary while saving the BCIF file. |
+| `mol_open` | Open a structure or a native `.molx` session in the side panel and make it the active scene. A `.molx` always gets its own tab and is restored with Mol*'s native importer; structure tabs use primary id `structure`. For a multi-model structure, `model` chooses the initial zero-based frame (default 0). |
 | `mol_add_structure` | Add another structure to the active tab with a stable `id` (default `structure-N`), optional style and focus. |
+| `mol_model` | Switch one loaded structure (`structureId`, default `structure`) to a zero-based `model` frame. Keeps representations, colours, camera, measurements, and SS overlays; blocks until the viewer reports `model`/`modelCount`. |
 | `mol_list_structures` | List the structures loaded in the active tab (ids, formats, atom/residue counts). |
 | `mol_remove_structure` | Remove one structure by id without closing the tab. |
 | `mol_align` | Superpose `target` onto `reference` (`tm-align` default, or `sequence`), optionally restricted to one auth chain per structure; returns RMSD/TM-score. |
@@ -137,8 +148,9 @@ session is tool-only.
 | `mol_style` | Change representation/color; replaces current representations by default, or overlays with `replace: false`. `target` narrows coverage. `colorParams.value` applies to `uniform` (CSS name, hex, or integer). |
 | `mol_select` | Select/highlight (and optionally focus) a selection. |
 | `mol_focus` | Focus a selection or the whole structure. |
-| `mol_measure` | Add a distance (2), angle (3), or dihedral (4) measurement. |
+| `mol_measure` | Add a distance (2), angle (3), or dihedral (4) measurement and report a numeric value from the live residue centres. |
 | `mol_capture` | Render the viewport to PNG and save under `.mol4agent/captures/`. |
+| `mol_export_session` | Serialize the active tab with Mol*'s native `.molx` serializer and save the file. Defaults to `.mol4agent/sessions/session-<timestamp>.molx`. Reopen it with `mol_open`. |
 
 Selectors are the same JSON shapes as the other adapters:
 
@@ -148,7 +160,16 @@ Selectors are the same JSON shapes as the other adapters:
 {"kind":"residues","chain":"A","start":10,"end":25}
 {"kind":"residue","chain":"A","index":42}
 {"kind":"comp","compId":"ATP"}
+{"kind":"secondary-structure","value":"sheet"}
 ```
+
+`secondary-structure` accepts `helix` or `sheet` and works as a target for
+`mol_style`, `mol_select`, `mol_focus`, and `mol_inspect`.
+
+Representation types are `cartoon`, `ball-and-stick` (spheres plus sticks),
+`licorice` (bond-only sticks), `spacefill`, `line`, `point`, `surface`,
+`gaussian-surface`, and `molecular-surface`. Mol* has no separate `stick`
+type: say `licorice` when the user wants sticks.
 
 ### Colours
 
@@ -175,6 +196,7 @@ nothing and is never replayed when a tab is reopened.
 ```json
 { "detail": "summary" }
 { "target": { "kind": "ligand" }, "detail": "residues", "limit": 50 }
+{ "target": { "kind": "secondary-structure", "value": "sheet" }, "detail": "residues" }
 { "target": { "kind": "selection" }, "detail": "atoms" }
 { "target": { "kind": "focus" } }
 ```
@@ -182,6 +204,11 @@ nothing and is never replayed when a tab is reopened.
 - `summary` (default) returns totals, per-component counts, and styles; the
   counts cover the whole target and answer "how many waters / Cys" without a
   row budget.
+- For one trajectory, the result also reports the current zero-based `model`
+  and its `modelCount`. `secondaryStructureCounts` and each polymer residue's
+  `secondaryStructure` come from Mol*'s `SecondaryStructureProvider` on the
+  already-loaded structure; the adapter never rereads the PDB or computes its
+  own DSSP.
 - `residues` adds residue rows with auth and label numbering and the drawn
   centre; `atoms` also lists each atom's coordinates and, when the format has
   them, occupancy, B-factor, and altloc.
@@ -221,6 +248,33 @@ while measure/label use the first match.
 returns RMSD/TM-score (or RMSD for `sequence`). `mol_tmscore` is read-only and
 never moves either structure. Both use core's Mol* TM-align implementation and
 polymer trace atoms (CA/C4'/P).
+
+### Multiple models and secondary structure
+
+A multi-model PDB/mmCIF is one structure with several trajectory frames. Choose
+the first frame with `mol_open({ "model": 4 })` (zero-based, default 0) and
+switch later frames with `mol_model`:
+
+```json
+{ "model": 7 }
+{ "structureId": "structure", "model": 7 }
+```
+
+`mol_model` appends a replayable `{ "op": "model", "structureId", "model" }`
+command and waits until the GUI executes it through `viewer.execute` and
+reports `{ model, modelCount }`. Core changes Mol*'s `modelIndex` cell, so the
+existing representations, colours, camera, measurements, and
+secondary-structure overlays stay in place. An out-of-range index is rejected
+by core, leaves the displayed frame unchanged, and is not silently accepted.
+
+Secondary structure is read from Mol*'s provider attached to the loaded
+structure. `mol_inspect` reports `secondaryStructureCounts` plus a per-residue
+label, and this selector styles/selects/focuses/inspects those residues in one
+call:
+
+```json
+{ "type": "cartoon", "target": { "kind": "secondary-structure", "value": "sheet" }, "replace": false }
+```
 
 ### Database sources
 
@@ -326,6 +380,11 @@ pnpm --filter @gcszhn/mol4agent-opencode build
 - Scene tools target the **tool call's** session last `mol_open` unless you pass
   `tab` (the path `mol_open` returned). Scenes are bucket-per-session; the panel
   follows the routed session (and refreshes when you switch tabs).
+- `mol_export_session` needs the source viewer tab to mount, like `mol_capture`;
+  it times out after 45 s. `mol_open` on a `.molx` also needs the target tab to
+  mount because the GUI performs the restore. `.molx` files are capped at 64 MiB.
+  The official Mol* viewport panel also offers **Save Session** / **Open** for
+  human download/upload.
 - `mol_capture` needs the target viewer tab to mount: it reveals the tab first
   and fails after 15 s if the viewer cannot be created (for example, the side
   panel stays closed on a narrow screen). `mol_inspect` uses the same tab
@@ -339,10 +398,11 @@ pnpm --filter @gcszhn/mol4agent-opencode build
   resolved colour. `visibleColor` resolves bundle-based overpaint and the
   selection marker; script-based overpaint, transparency, emissive, and
   substance layers are not resolved yet.
-- `mol_align` and `mol_tmscore` need polymer trace atoms (CA/C4'/P). A
-  multi-model/assembly PDB is loaded as Mol* chooses (usually the first
-  biological assembly), so only those chains are addressable; add a structure
-  separately if you need another assembly.
+- `mol_align` and `mol_tmscore` need polymer trace atoms (CA/C4'/P). An
+  assembly PDB is loaded as Mol* chooses (usually the first biological
+  assembly), so only those chains are addressable; add a structure separately
+  if you need another assembly. Multi-model files stay one structure with
+  switchable frames (`mol_open model` / `mol_model`), not extra structures.
 - Multi-structure tabs load each structure into one Mol* scene. A removed
   structure stays in the scene log so a newly mounted viewer can replay its
   `remove-structure` command; its data is released when the tab is evicted.
@@ -350,7 +410,8 @@ pnpm --filter @gcszhn/mol4agent-opencode build
   active structure's tab is not in the strip, use the **Molecular viewer** menu
   item to reveal it.
 - `mol_interface` parses PDB-like ATOM records only; `mol_info` cannot summarize
-  BCIF from raw bytes yet.
+  BCIF from raw bytes yet. `mol_fetch` fills its BCIF return summary from the
+  matching RCSB mmCIF.
 - `mol_fetch` needs outbound HTTPS on the **server that owns the session** — a
   remote server downloads and stores the file itself, not the desktop machine.
   Downloads are capped at 64 MiB and time out after 30 s; a failed fetch does

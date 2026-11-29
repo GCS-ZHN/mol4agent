@@ -9,8 +9,8 @@
  * @module @gcszhn/mol4agent-core/inspect-plugin
  */
 import type { PluginContext } from 'molstar/lib/mol-plugin/context'
-import { StructureElement, StructureProperties, Unit, type Structure } from 'molstar/lib/mol-model/structure'
-import { StateTransforms } from 'molstar/lib/mol-plugin-state/transforms'
+import { StructureElement, StructureProperties, Unit, type Structure } from 'molstar/lib/mol-model/structure.js'
+import { StateTransforms } from 'molstar/lib/mol-plugin-state/transforms.js'
 import { formatColor } from './color.ts'
 import {
   buildInspectResult,
@@ -20,6 +20,7 @@ import {
   type ResidueRecord,
 } from './inspect.ts'
 import { extractResidues } from './inspect-mol.ts'
+import { modelPositionOf } from './model.ts'
 import {
   Mol4AgentError,
   type InspectAppearance,
@@ -413,11 +414,22 @@ export function inspectViewer(
   const focus = summarize([plugin.managers.structure.focus.current?.loci])
   const selectionKeys = selection === undefined ? undefined : atomKeysOf(selectionLocis)
   const styles = collectStyles(plugin, keys, target.structures, selectionKeys)
+  // The native hierarchy can contain one model of a trajectory. Report that
+  // model index and the full frame count when the target names one structure.
+  const oneStructure = target.structures.length === 1 ? target.structures[0] : undefined
+  const hierarchy = plugin.managers.structure.hierarchy.current.structures
+  const structureRef = oneStructure === undefined
+    ? undefined
+    : hierarchy.find(item => item.cell.obj?.data === oneStructure || item.transform?.cell.obj?.data === oneStructure)
+  const position = structureRef === undefined
+    ? undefined
+    : modelPositionOf(plugin, structureRef.cell.transform.ref)
   return buildInspectResult({
     target: target.label,
     detail,
     chains: extracted.chains,
     models: extracted.models,
+    ...(position === undefined ? {} : { model: position.model, modelCount: position.modelCount }),
     records: extracted.records,
     styles,
     // An empty target carries no appearance: nothing is drawn to describe.

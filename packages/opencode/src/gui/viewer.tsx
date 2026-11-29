@@ -9,10 +9,12 @@
  * @module @gcszhn/mol4agent-opencode/viewer
  */
 import { createEffect, onCleanup, type JSX } from 'solid-js'
-import type { MolViewer } from '@gcszhn/mol4agent-core'
+import type { MolViewer, SessionImportResult } from '@gcszhn/mol4agent-core'
 import type { CommandResult, MolCommand, MolFormat } from '@gcszhn/mol4agent-core/protocol'
 import { base64ToBytes } from '../base64.ts'
 import { loadCore } from './core-loader.ts'
+
+const MAX_SESSION_BYTES = 64 * 1024 * 1024
 
 /** Lightweight scene description, matching the RPC `listScenes` output item. */
 export interface SceneInfo {
@@ -24,6 +26,9 @@ export interface SceneInfo {
   readonly revision: number
   readonly commands: readonly MolCommand[]
   readonly structures: readonly SceneStructureInfo[]
+  /** Initial zero-based model/frame of the primary structure. */
+  readonly model?: number
+  readonly session?: { readonly id: string; readonly version?: string; readonly size: number }
 }
 
 /** Metadata for one structure in a scene. */
@@ -36,6 +41,14 @@ export interface SceneStructureInfo {
 }
 
 /** Bytes + metadata returned by the `fetchScene` RPC method. */
+export interface FetchedSession {
+  readonly sceneId: string
+  readonly sessionId: string
+  readonly version?: string
+  readonly size: number
+  readonly data: string
+}
+
 export interface FetchedScene {
   readonly sceneId: string
   readonly structureId?: string
@@ -49,9 +62,16 @@ export function StructureViewer(props: {
   readonly scene: () => SceneInfo | undefined
   readonly fetchScene: (sceneId: string) => Promise<FetchedScene>
   readonly fetchStructure: (sceneId: string, structureId: string) => Promise<FetchedScene>
+  readonly fetchSession: (sceneId: string) => Promise<FetchedSession>
+  /** Report the structures Mol* restored from a `.molx` session. */
+  readonly onSessionImport: (sceneId: string, sessionId: string, result: SessionImportResult) => void
+  /** Report why a `.molx` session could not be restored. */
+  readonly onSessionImportFail: (sceneId: string, sessionId: string, message: string) => void
   readonly theme: () => 'light' | 'dark'
   /** Report the result of an executed `align` command to the server. */
   readonly onAlignResult: (sceneId: string, commandIndex: number, result: CommandResult) => void
+  /** Report the result of an executed `model` command to the server. */
+  readonly onModelResult: (sceneId: string, commandIndex: number, result: CommandResult) => void
   /**
    * Register/unregister the live viewer. `whenIdle` waits for the command queue
    * to drain, so an inspection cannot read a half-applied style.
@@ -61,6 +81,7 @@ export function StructureViewer(props: {
   let viewer: MolViewer | undefined
   let boundSceneId: string | undefined
   let registeredSceneId: string | undefined
+  let loadedSessionId: string | undefined
   let loadedStructures: string[] = []
   let applied = 0
   let disposed = false
@@ -87,21 +108,65 @@ export function StructureViewer(props: {
         const current = viewer
         if (current === undefined) return
         current.setTheme(props.theme())
-        if (scene.sceneId !== boundSceneId) {
-          const primary = scene.structures[0]
-          const fetched = primary === undefined
-            ? await props.fetchScene(scene.sceneId)
-            : await props.fetchStructure(scene.sceneId, primary.id)
-          if (disposed) return
-          await current.load({
-            data: base64ToBytes(fetched.data),
-            format: fetched.format as MolFormat,
-            label: fetched.label,
-            binary: fetched.binary,
-          }, primary === undefined ? undefined : { id: primary.id })
-          boundSceneId = scene.sceneId
-          loadedStructures = primary === undefined ? ['structure'] : [primary.id]
+        if (scene.session === undefined && loadedSessionId !== undefined) {
+          // The server put the previous scene back after a failed import.
+          loadedSessionId = undefined
+          boundSceneId = undefined
+          loadedStructures = []
           applied = 0
+        }
+        if (scene.sceneId !== boundSceneId) {
+          boundSceneId = scene.sceneId
+          loadedSessionId = undefined
+          loadedStructures = []
+          applied = 0
+          // A session-backed tab has no structure bytes of its own; Mol*
+          // restores the `.molx` below instead of loading a primary file.
+          if (scene.session === undefined) {
+            const primary = scene.structures[0]
+            const fetched = primary === undefined
+              ? await props.fetchScene(scene.sceneId)
+              : await props.fetchStructure(scene.sceneId, primary.id)
+            if (disposed) return
+            await current.load({
+              data: base64ToBytes(fetched.data),
+              format: fetched.format as MolFormat,
+              label: fetched.label,
+              binary: fetched.binary,
+            }, primary === undefined
+              ? undefined
+              : {
+                id: primary.id,
+                ...(scene.model === undefined ? {} : { model: scene.model }),
+              })
+            loadedStructures = primary === undefined ? ['structure'] : [primary.id]
+          }
+        }
+        if (disposed) return
+        if (scene.session !== undefined && scene.session.id !== loadedSessionId) {
+          try {
+            const fetched = await props.fetchSession(scene.sceneId)
+            if (disposed) return
+            const bytes = base64ToBytes(fetched.data)
+            if (bytes.byteLength > MAX_SESSION_BYTES) {
+              throw new Error(`the session file is too large (${bytes.byteLength} bytes; limit ${MAX_SESSION_BYTES})`)
+            }
+            const result = await current.importSession(bytes)
+            if (disposed) return
+            loadedSessionId = scene.session.id
+            loadedStructures = result.structures.map(structure => structure.id)
+            applied = 0
+            props.onSessionImport(scene.sceneId, scene.session.id, result)
+          } catch (reason) {
+            props.onSessionImportFail(
+              scene.sceneId,
+              scene.session.id,
+              reason instanceof Error ? reason.message : String(reason),
+            )
+            throw reason
+          }
+        } else if (scene.session === undefined) {
+          loadedSessionId = undefined
         }
         if (disposed) return
         for (const structure of scene.structures) {
@@ -128,6 +193,9 @@ export function StructureViewer(props: {
             if (!result.ok) console.warn('[mol4agent]', result.message)
             if (pending[index]?.op === 'align') {
               props.onAlignResult(scene.sceneId, start + index, result)
+            }
+            if (pending[index]?.op === 'model') {
+              props.onModelResult(scene.sceneId, start + index, result)
             }
           }
           applied = scene.commands.length

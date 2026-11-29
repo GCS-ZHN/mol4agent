@@ -10,7 +10,7 @@
  */
 
 /** Structure files the LinkHandler claims (`.gz` variants included). */
-export const MOLECULAR_HREF = /\.(pdb|ent|pdbqt|pqr|cif|mmcif|mcif|bcif|mol|sdf|sd|mol2|xyz|gro)(\.gz)?$/iu
+export const MOLECULAR_HREF = /\.(?:pdb|ent|pdbqt|pqr|cif|mmcif|mcif|bcif|mol|sdf|sd|mol2|xyz|gro)(?:\.gz)?$|\.molx$/iu
 
 const WINDOWS_DRIVE = /^[A-Za-z]:[\\/]/u
 const SCHEME = /^[A-Za-z][A-Za-z0-9+.-]*:/u

@@ -1,6 +1,6 @@
 ---
 name: mol4agent
-description: Open and operate 3D molecular structures in the mol4agent viewer, including multi-structure scenes, alignment, live inspection, TM-score, styling, and screenshots. Use when the user asks to inspect, compare, align, visualize, style, highlight, focus, measure, or screenshot a PDB, mmCIF, SDF, MOL2, XYZ, or GRO file, including interfaces, ligands, and binding sites.
+description: Open and operate 3D molecular structures in the mol4agent viewer, including multi-model switching, secondary-structure selection, multi-structure scenes, alignment, live inspection, TM-score, styling, and screenshots. Use when the user asks to inspect, switch models, compare, align, visualize, style, highlight, focus, measure, or screenshot a PDB, mmCIF, SDF, MOL2, XYZ, or GRO file, including interfaces, ligands, and binding sites.
 ---
 
 # mol4agent
@@ -21,17 +21,24 @@ structure file as plain text, and do not drive the viewer with shell commands.
    appears as an MCP App card in the conversation, and the tool returns a
    compact summary instead of the file. Do not call `mol_open` again for the
    same path just to change the view: it replaces the active scene and resets
-   the camera. Reuse the open scene with the tools below.
+   the camera. Reuse the open scene with the tools below. For a multi-model
+   file, pass `model` (zero-based, default 0) to choose the initial frame.
 4. Operate the open scene:
+   - `mol_model` to switch one loaded structure to another zero-based
+     model/frame. It keeps representations, colours, camera, measurements, and
+     secondary structure; an out-of-range index fails without moving the frame.
    - `mol_style` for representation/color. It replaces the current
      representations by default; pass `replace: false` to overlay. `target`
      only narrows the part the new representation covers.
    - `mol_select` to select/highlight; `mol_focus` to frame it.
-   - `mol_measure` for distance/angle/dihedral.
+   - `mol_measure` for distance/angle/dihedral; it reports the numeric value
+     computed from the live residue centres.
    - `mol_inspect` to read what the live viewer shows: per-component counts,
-     residue/atom rows and coordinates, representation styles, base colour, and
-     the visible colour after selection/overpaint overlays. It also accepts
-     `{"kind":"selection"}` and `{"kind":"focus"}`.
+     current `model`/`modelCount`, Mol* `secondaryStructureCounts` and
+     per-residue secondary structure, residue/atom rows and coordinates,
+     representation styles, base colour, and the visible colour after
+     selection/overpaint overlays. It also accepts `{"kind":"selection"}` and
+     `{"kind":"focus"}`.
    - `colorParams.value` only applies to `uniform`; it accepts a CSS name
      (`red`), hex (`#ff0000`), or an integer (`16711680`). Invalid colours are
      rejected and the result echoes the resolved hex.
@@ -51,7 +58,13 @@ structure file as plain text, and do not drive the viewer with shell commands.
 { "kind": "residues", "chain": "A", "start": 10, "end": 25 }
 { "kind": "residue", "chain": "A", "index": 42 }
 { "kind": "comp", "compId": "ATP" }
+{ "kind": "secondary-structure", "value": "sheet" }
 ```
+
+`{"kind":"secondary-structure","value":"helix"|"sheet"}` is a target for
+`mol_style`, `mol_select`, `mol_focus`, and `mol_inspect`. It uses the loaded
+Mol* structure's secondary-structure annotation, so do not reread the file or
+run a separate DSSP calculation.
 
 Add `structureId` for a multi-structure scene:
 
@@ -79,10 +92,24 @@ Add `structureId` for a multi-structure scene:
 ```json
 { "name": "mol_open", "arguments": {
   "path": "fixtures/1atp.pdb",
+  "model": 0,
   "type": "cartoon",
   "color": "chain-id",
   "select": { "kind": "ligand" },
   "focus": true
+} }
+```
+
+```json
+{ "name": "mol_model", "arguments": { "structureId": "structure", "model": 5 } }
+```
+
+```json
+{ "name": "mol_style", "arguments": {
+  "type": "cartoon",
+  "color": "secondary-structure",
+  "target": { "kind": "secondary-structure", "value": "sheet" },
+  "replace": false
 } }
 ```
 
@@ -136,6 +163,7 @@ Then style each returned range:
 ## Notes
 
 - Paths may be absolute or relative to the workspace.
+- Representation `licorice` is bond-only sticks; `ball-and-stick` shows spheres plus sticks. Mol* has no separate `stick` type, so map a request for sticks to `licorice`.
 - `mol_fetch` saves uncompressed files, so the target suffix must match the
   source format (`.pdb`, `.cif`, `.bcif`, or `.sdf`); a `.gz` target is
   rejected. A directory target uses the source file name.
@@ -148,7 +176,8 @@ Then style each returned range:
   `mol_tmscore` moves nothing and works on arbitrary selections.
 - `mol_inspect` and both alignment tools read the live page, so keep the viewer
   tab open.
-- BCIF renders but cannot be summarized by `mol_info` yet.
+- BCIF renders but cannot be summarized by `mol_info` yet; `mol_fetch` fills its
+  return summary from the matching RCSB mmCIF.
 - `mol_interface` supports PDB-like ATOM files only.
 - If `mol_capture` times out, keep the viewer tab open and retry; reopen the
   structure only if the tab was closed.

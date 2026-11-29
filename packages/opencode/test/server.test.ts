@@ -7,6 +7,11 @@ import { after, test } from 'node:test'
 import server from '../src/server.ts'
 
 const PDB = 'ATOM      1  N   ALA A   1       0.000   0.000   0.000  1.00  0.00           N\nEND\n'
+const CRN_FIXTURE = fileURLToPath(new URL('../../../fixtures/1crn.pdb', import.meta.url))
+const BCIF_FIXTURE = fileURLToPath(new URL('../../../fixtures/formats/1crn.bcif', import.meta.url))
+const CIF_FIXTURE = fileURLToPath(new URL('../../../fixtures/1crn.cif', import.meta.url))
+const WATER_XYZ = fileURLToPath(new URL('../../../fixtures/formats/water.xyz', import.meta.url))
+const WATER_GRO = fileURLToPath(new URL('../../../fixtures/formats/water.gro', import.meta.url))
 
 let root = ''
 after(async () => {
@@ -135,6 +140,58 @@ test('mol_fetch downloads on the session server and reports the saved path', asy
   }
 })
 
+test('mol_fetch fills a BCIF summary from the matching mmCIF', async () => {
+  const cwd = await workspace()
+  const tools = await startTools(cwd)
+  const fetchTool = tools.get('mol_fetch')
+  assert.ok(fetchTool, 'mol_fetch was not registered')
+  const bcif = await readFile(BCIF_FIXTURE)
+  const cif = await readFile(CIF_FIXTURE)
+
+  const originalFetch = globalThis.fetch
+  const requests: string[] = []
+  globalThis.fetch = async (input) => {
+    const url = String(input)
+    requests.push(url)
+    if (url === 'https://models.rcsb.org/1CRN.bcif') return new Response(bcif, { status: 200 })
+    if (url === 'https://files.rcsb.org/download/1CRN.cif') return new Response(cif, { status: 200 })
+    return new Response('not found', { status: 404 })
+  }
+  try {
+    const result = await fetchTool.execute(
+      { entry_id: '1crn', target_path: 'downloads/1crn', source_db: 'rcsb-bcif' },
+      { sessionID: 'session-bcif', signal: new AbortController().signal },
+    )
+    assert.match(result.content, /atoms: 327, residues: 46/u)
+    assert.doesNotMatch(result.content, /summary unavailable/u)
+    assert.deepEqual(requests, [
+      'https://models.rcsb.org/1CRN.bcif',
+      'https://files.rcsb.org/download/1CRN.cif',
+    ])
+    assert.deepEqual(await readFile(join(cwd, 'downloads', '1crn.bcif')), bcif)
+  } finally {
+    globalThis.fetch = originalFetch
+    await rm(join(cwd, 'downloads'), { recursive: true, force: true })
+  }
+})
+
+test('mol_info reports XYZ and water GRO as small molecules', async () => {
+  const cwd = await workspace()
+  const tools = await startTools(cwd)
+  const info = tools.get('mol_info')
+  assert.ok(info, 'mol_info was not registered')
+  const context = { sessionID: 'session-info-small', signal: new AbortController().signal }
+
+  const xyz = await info.execute({ path: WATER_XYZ }, context)
+  assert.match(xyz.content, /- _: ligand, 1 residues, 3 atoms/u)
+  assert.match(xyz.content, /ligands: XYZ x1/u)
+  assert.doesNotMatch(xyz.content, /polymer/u)
+
+  const gro = await info.execute({ path: WATER_GRO }, context)
+  assert.match(gro.content, /- _: water, 1 residues, 3 atoms/u)
+  assert.doesNotMatch(gro.content, /polymer/u)
+})
+
 test('openPath fails clearly when the session workspace is unknown', async () => {
   const cwd = await workspace()
   const openPath = await start(cwd, true)
@@ -145,11 +202,15 @@ test('openPath fails clearly when the session workspace is unknown', async () =>
 
 interface SceneSnapshot {
   revision: number
+  sceneId: string
+  model?: number
   commands: Array<{
     op: string
     style?: { colorParams?: { value?: unknown } }
     target?: unknown
     replace?: boolean
+    structureId?: string
+    model?: number
   }>
 }
 
@@ -344,6 +405,7 @@ test('deliverInspect rejects a malformed answer and keeps the query pending', as
 
 const PD_L1 = fileURLToPath(new URL('../../../fixtures/7czd.pdb', import.meta.url))
 const PD_1 = fileURLToPath(new URL('../../../fixtures/4zqk.pdb', import.meta.url))
+const TWO_MODELS = fileURLToPath(new URL('../../../fixtures/1crn-2models.pdb', import.meta.url))
 
 test('mol_add_structure and mol_list_structures expose a second structure', async () => {
   const cwd = await workspace()
@@ -403,6 +465,214 @@ test('mol_align appends a scoped command and waits for the viewer metrics', asyn
   const result = await call
   assert.match(result.content, /TM-score 0\.8800\/0.9500/u)
   assert.match(result.content, /115 aligned residues/u)
+})
+
+test('mol_open selects an initial model and rejects an out-of-range index', async () => {
+  const cwd = await workspace()
+  const harness = await startHarness(cwd)
+  const open = harness.tools.get('mol_open')
+  assert.ok(open !== undefined)
+  const context = { sessionID: 'session-open-model', signal: new AbortController().signal }
+
+  const opened = await open.execute({ path: TWO_MODELS, model: 1 }, context)
+  assert.match(opened.content, /Model index 1 selected \(zero-based\)/u)
+  const scene = sceneStore().snapshot('session-open-model', null)
+  assert.equal(scene?.model, 1)
+  assert.equal(scene?.commands[0]?.op, 'represent')
+
+  await assert.rejects(
+    open.execute({ path: TWO_MODELS, model: 2 }, context),
+    /model index 2 is out of range; 1crn-2models\.pdb has 2 models \(0-1\)/u,
+  )
+  await assert.rejects(
+    open.execute({ path: TWO_MODELS, model: -1 }, context),
+    /model must be a non-negative integer/u,
+  )
+  await assert.rejects(
+    open.execute({ path: TWO_MODELS, model: 1.5 }, context),
+    /model must be a non-negative integer/u,
+  )
+})
+
+test('mol_model appends a replayable command and waits for the viewer result', async () => {
+  const cwd = await workspace()
+  const harness = await startHarness(cwd)
+  const open = harness.tools.get('mol_open')
+  const model = harness.tools.get('mol_model')
+  assert.ok(open !== undefined && model !== undefined, 'mol_model was not registered')
+  const context = { sessionID: 'session-model', signal: new AbortController().signal }
+  await open.execute({ path: TWO_MODELS }, context)
+
+  const call = model.execute({ model: 1 }, context)
+  const scene = sceneStore().snapshot('session-model', null)
+  assert.ok(scene !== null)
+  const index = scene.commands.findIndex(command => command.op === 'model')
+  assert.ok(index >= 0)
+  assert.deepEqual(scene.commands[index], { op: 'model', structureId: 'structure', model: 1 })
+  const delivered = await harness.handlers.deliverModel!({
+    sceneId: scene.sceneId,
+    commandIndex: index,
+    ok: true,
+    model: 1,
+    modelCount: 2,
+  })
+  assert.deepEqual(delivered, { ok: true })
+  const result = await call
+  assert.match(result.content, /Switched structure to model index 1/u)
+  assert.match(result.content, /\(2 \/ 2, zero-based index 1\)/u)
+})
+
+test('mol_model reports a viewer range failure without changing the scene', async () => {
+  const cwd = await workspace()
+  const harness = await startHarness(cwd)
+  const open = harness.tools.get('mol_open')
+  const model = harness.tools.get('mol_model')
+  assert.ok(open !== undefined && model !== undefined)
+  const context = { sessionID: 'session-model-fail', signal: new AbortController().signal }
+  await open.execute({ path: TWO_MODELS, model: 1 }, context)
+
+  const call = model.execute({ model: 9 }, context)
+  const scene = sceneStore().snapshot('session-model-fail', null)
+  assert.ok(scene !== null)
+  const index = scene.commands.map(command => command.op).lastIndexOf('model')
+  await harness.handlers.deliverModel!({
+    sceneId: scene.sceneId,
+    commandIndex: index,
+    ok: false,
+    message: 'model index 9 is out of range; 1crn-2models.pdb has 2 models (0-1)',
+  })
+  await assert.rejects(call, /model index 9 is out of range/u)
+  const after = sceneStore().snapshot('session-model-fail', null)
+  assert.equal(after?.model, 1, 'the initial model is untouched by a failed switch')
+})
+
+test('mol_model validates its structure and model before queueing', async () => {
+  const cwd = await workspace()
+  const harness = await startHarness(cwd)
+  const open = harness.tools.get('mol_open')
+  const model = harness.tools.get('mol_model')
+  assert.ok(open !== undefined && model !== undefined)
+  const context = { sessionID: 'session-model-bad', signal: new AbortController().signal }
+  await open.execute({ path: TWO_MODELS }, context)
+  await assert.rejects(model.execute({ structureId: 'missing', model: 1 }, context), /no active structure with id "missing"/u)
+  await assert.rejects(model.execute({ model: -1 }, context), /model must be a non-negative integer/u)
+  await assert.rejects(model.execute({ model: 1.5 }, context), /model must be a non-negative integer/u)
+  const scene = sceneStore().snapshot('session-model-bad', null)
+  assert.equal(scene?.commands.some(command => command.op === 'model'), false, 'invalid calls append no command')
+})
+
+test('secondary-structure selectors reach styles and inspections', async () => {
+  const cwd = await workspace()
+  const harness = await startHarness(cwd)
+  const open = harness.tools.get('mol_open')
+  const style = harness.tools.get('mol_style')
+  const inspect = harness.tools.get('mol_inspect')
+  assert.ok(open !== undefined && style !== undefined && inspect !== undefined)
+  const context = { sessionID: 'session-ss', signal: new AbortController().signal }
+  await open.execute({ path: 'example/1crn.pdb' }, context)
+
+  const styled = await style.execute({
+    type: 'cartoon',
+    replace: false,
+    target: { kind: 'secondary-structure', value: 'sheet' },
+  }, context)
+  assert.match(styled.content, /Applied cartoon \/ chain-id \(overlaid\) to beta sheet residues/u)
+  const command = sceneStore().snapshot('session-ss', null)?.commands.at(-1)
+  assert.deepEqual(command?.target, { kind: 'secondary-structure', value: 'sheet' })
+  assert.equal(command?.replace, false)
+
+  await assert.rejects(
+    style.execute({ target: { kind: 'secondary-structure', value: 'turn' } }, context),
+    /must be "helix" or "sheet"/u,
+  )
+
+  const call = inspect.execute({
+    target: { kind: 'secondary-structure', value: 'sheet' },
+    detail: 'residues',
+  }, context)
+  const pending = (await harness.handlers.pendingInspections!({ sessionID: 'session-ss' })) as {
+    inspections: Array<{ inspectId: string; target?: unknown }>
+  }
+  assert.deepEqual(pending.inspections[0]?.target, { kind: 'secondary-structure', value: 'sheet' })
+  await harness.handlers.deliverInspect!({
+    inspectId: pending.inspections[0]!.inspectId,
+    ok: true,
+    result: {
+      ...INSPECT_RESULT,
+      target: 'beta sheet residues',
+      detail: 'residues',
+      model: 0,
+      modelCount: 10,
+      secondaryStructureCounts: { sheet: 23 },
+      residueRows: [{
+        chain: 'A', seqId: 4, labelSeqId: 4, compId: 'ILE', kind: 'polymer',
+        secondaryStructure: 'sheet', atoms: 8, x: 1, y: 2, z: 3,
+      }],
+    },
+  })
+  const result = await call
+  assert.match(result.content, /model: 0 \/ 10/u)
+  assert.match(result.content, /secondary structure: sheet 23/u)
+  assert.match(result.content, /- A4 ILE \(polymer, sheet\): 8 atoms/u)
+})
+
+test('mol_measure reports a numeric distance from live residue centres', async () => {
+  const cwd = await workspace()
+  const harness = await startHarness(cwd)
+  const open = harness.tools.get('mol_open')
+  const measure = harness.tools.get('mol_measure')
+  assert.ok(open !== undefined && measure !== undefined)
+  const context = { sessionID: 'session-measure-value', signal: new AbortController().signal }
+  await open.execute({ path: CRN_FIXTURE }, context)
+
+  const call = measure.execute({
+    kind: 'distance',
+    targets: [
+      { kind: 'residue', chain: 'A', index: 1 },
+      { kind: 'residue', chain: 'A', index: 10 },
+    ],
+  }, context)
+  let pending: { inspections: Array<{ inspectId: string }> } = { inspections: [] }
+  for (let attempt = 0; attempt < 40; attempt += 1) {
+    pending = (await harness.handlers.pendingInspections!({
+      sessionID: 'session-measure-value',
+    })) as { inspections: Array<{ inspectId: string }> }
+    if (pending.inspections.length >= 2) break
+    await new Promise(resolve => setTimeout(resolve, 5))
+  }
+  assert.equal(pending.inspections.length, 2, 'mol_measure must inspect both targets')
+
+  const centers = [[0, 0, 0], [3, 4, 0]]
+  for (let index = 0; index < 2; index += 1) {
+    const [x, y, z] = centers[index]!
+    const seqId = index === 0 ? 1 : 10
+    const delivered = await harness.handlers.deliverInspect!({
+      inspectId: pending.inspections[index]!.inspectId,
+      ok: true,
+      result: {
+        ...INSPECT_RESULT,
+        target: `residue A${String(seqId)}`,
+        detail: 'residues',
+        residueRows: [{
+          chain: 'A',
+          seqId,
+          labelSeqId: seqId,
+          compId: 'THR',
+          kind: 'polymer',
+          atoms: 1,
+          x,
+          y,
+          z,
+        }],
+      },
+    })
+    assert.deepEqual(delivered, { ok: true })
+  }
+
+  const result = await call
+  assert.match(result.content, /Added a distance measurement: 5\.00 A \(residue centres\)\./u)
+  const command = sceneStore().snapshot('session-measure-value', null)?.commands.at(-1)
+  assert.equal(command?.op, 'measure')
 })
 
 test('mol_tmscore queues a read-only query and formats the answer', async () => {
@@ -466,4 +736,106 @@ test('mol_remove_structure retires a structure and rejects unknown ids', async (
     style.execute({ type: 'cartoon', target: { kind: 'all', structureId: 'pd1' } }, context),
     /no active structure with id "pd1"/u,
   )
+})
+
+test('mol_open rejects a missing or non-molx session path', async () => {
+  const cwd = await workspace()
+  const harness = await startHarness(cwd)
+  const open = harness.tools.get('mol_open')
+  assert.ok(open !== undefined)
+  const context = { sessionID: 'session-open', signal: new AbortController().signal }
+  await open.execute({ path: 'example/1crn.pdb' }, context)
+  await assert.rejects(
+    open.execute({ path: 'example/missing.molx' }, context),
+    /cannot read/u,
+  )
+})
+
+test('mol_open on a .molx opens an independent tab and records restored structures', async () => {
+  const cwd = await workspace()
+  const harness = await startHarness(cwd)
+  const open = harness.tools.get('mol_open')
+  const list = harness.tools.get('mol_list_structures')
+  assert.ok(open !== undefined && list !== undefined)
+  const context = { sessionID: 'session-open-flow', signal: new AbortController().signal }
+  await open.execute({ path: 'example/1crn.pdb' }, context)
+  await writeFile(join(cwd, 'example', 'scene.molx'), Buffer.from([0x50, 0x4b, 0x03, 0x04]))
+
+  const promise = open.execute({ path: 'example/scene.molx' }, context)
+  let scene: { sceneId?: string; session?: { id?: string }; path?: string } = {}
+  for (let attempt = 0; attempt < 10 && scene.session?.id === undefined; attempt += 1) {
+    const listed = (await harness.handlers.listScenes!({ sessionID: 'session-open-flow' })) as {
+      scenes: Array<{ sceneId: string; path: string; session?: { id: string } }>
+    }
+    scene = listed.scenes.find(candidate => candidate.path.endsWith('scene.molx')) ?? {}
+    if (scene.session?.id === undefined) await new Promise(resolve => setTimeout(resolve, 5))
+  }
+  assert.ok(scene.sceneId !== undefined && scene.session?.id !== undefined)
+  const delivered = (await harness.handlers.deliverSessionImport!({
+    sessionID: 'session-open-flow',
+    sceneId: scene.sceneId,
+    sessionId: scene.session.id,
+    version: '5.13.1',
+    size: 4,
+    structures: [{ id: 'reference', label: '1crn.pdb', format: 'pdb' }],
+  })) as { ok: boolean }
+  assert.equal(delivered.ok, true)
+  const result = await promise
+  assert.match(result.content, /Opened Mol\* session/u)
+  const listed = await list.execute({}, context)
+  assert.match(listed.content, /reference: 1crn\.pdb \(pdb\)/u)
+  // The session tab is named after the `.molx`, not the restored primary
+  // structure; the GUI panel's tab titles come from this label.
+  const afterImport = (await harness.handlers.listScenes!({ sessionID: 'session-open-flow' })) as {
+    scenes: Array<{ path: string; label: string }>
+  }
+  assert.equal(afterImport.scenes.find(candidate => candidate.path.endsWith('scene.molx'))?.label, 'scene.molx')
+})
+
+test('a failed .molx open restores the previous tab scene', async () => {
+  const cwd = await workspace()
+  const harness = await startHarness(cwd)
+  const open = harness.tools.get('mol_open')
+  const list = harness.tools.get('mol_list_structures')
+  assert.ok(open !== undefined && list !== undefined)
+  const context = { sessionID: 'session-open-fail', signal: new AbortController().signal }
+  await open.execute({ path: 'example/1crn.pdb' }, context)
+  await writeFile(join(cwd, 'example', 'bad.molx'), Buffer.from([0x50, 0x4b, 0x03, 0x04]))
+
+  const promise = open.execute({ path: 'example/bad.molx' }, context)
+  let scene: { sceneId?: string; session?: { id?: string }; path?: string } = {}
+  for (let attempt = 0; attempt < 10 && scene.session?.id === undefined; attempt += 1) {
+    const listed = (await harness.handlers.listScenes!({ sessionID: 'session-open-fail' })) as {
+      scenes: Array<{ sceneId: string; path: string; session?: { id: string } }>
+    }
+    scene = listed.scenes.find(candidate => candidate.path.endsWith('bad.molx')) ?? {}
+    if (scene.session?.id === undefined) await new Promise(resolve => setTimeout(resolve, 5))
+  }
+  assert.ok(scene.sceneId !== undefined && scene.session?.id !== undefined)
+  await harness.handlers.failSessionImport!({
+    sessionID: 'session-open-fail',
+    sceneId: scene.sceneId,
+    sessionId: scene.session.id,
+    message: 'corrupt session',
+  })
+  await assert.rejects(promise, /corrupt session/u)
+  const listed = await list.execute({}, context)
+  assert.match(listed.content, /structure: 1crn\.pdb/u)
+})
+
+test('openPath opens a .molx as a session tab', async () => {
+  const cwd = await workspace()
+  const harness = await startHarness(cwd)
+  await writeFile(join(cwd, 'example', 'scene.molx'), Buffer.from([0x50, 0x4b, 0x03, 0x04]))
+  const result = (await harness.handlers.openPath!({
+    path: 'example/scene.molx',
+    sessionID: 'session-openpath',
+  })) as { ok: boolean; path?: string; tab?: string }
+  assert.equal(result.ok, true)
+  assert.equal(result.tab, join(cwd, 'example', 'scene.molx'))
+  const listed = (await harness.handlers.listScenes!({ sessionID: 'session-openpath' })) as {
+    scenes: Array<{ path: string; session?: { id: string } }>
+  }
+  assert.equal(listed.scenes[0]?.path, join(cwd, 'example', 'scene.molx'))
+  assert.ok(listed.scenes[0]?.session?.id)
 })

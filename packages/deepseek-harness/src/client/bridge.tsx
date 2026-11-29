@@ -57,6 +57,21 @@ export function MolBridge(props: MolBridgeProps): ReactNode {
     }
   }, [pending, props.openResource, props.sessionId])
 
+  // Session export/import are answered by the mounted preview body, so reveal
+  // the target tab just like a capture request does.
+  const pendingImports = projection?.pendingImports
+  const pendingExports = projection?.pendingExports
+  useEffect(() => {
+    for (const request of [
+      ...Object.values(pendingImports ?? {}),
+      ...Object.values(pendingExports ?? {}),
+    ]) {
+      if (request.path === '') continue
+      props.openResource(sessionFileAddress(props.sessionId, request.path))
+      break
+    }
+  }, [pendingImports, pendingExports, props.openResource, props.sessionId])
+
   const active = activePath === null || activePath === undefined ? undefined : tabs?.[activePath]
   if (active === undefined) return null
   return (

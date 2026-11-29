@@ -9,8 +9,9 @@
  *
  * @module @gcszhn/mol4agent-opencode
  */
-import { mkdir, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { randomUUID } from 'node:crypto'
+import { mkdir, open, readFile, rename, stat, writeFile } from 'node:fs/promises'
+import { dirname, isAbsolute, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { Plugin } from '@opencode/plugin'
 import {
@@ -35,9 +36,22 @@ import { formatInspectResult } from './format-inspect.ts'
 import { baseNameOf } from './formats.ts'
 import { findInterfaceResidues } from './interface.ts'
 import { InspectHub, TmScoreHub, inspectAnswerOf, tmScoreAnswerOf } from './inspect.ts'
+import { centerOf, measurementUnit, measurementValue, type Point } from '@gcszhn/mol4agent-core/measure'
+import { ModelHub, modelAnswerOf } from './model.ts'
 import { resolveMoleculeFile, type ResolvedMoleculeFile } from './paths.ts'
 import { Mol4Agent } from './rpc.ts'
 import { SceneStore, activeStructures, nextStructureId, type SceneRecord, type SceneSnapshot } from './scene.ts'
+import {
+  decodeSessionExport,
+  isSessionPath,
+  MAX_SESSION_BYTES,
+  resolveSessionExportPath,
+  resolveSessionImportPath,
+  inspectSessionFile,
+  SessionExportHub,
+  SessionImportHub,
+  SessionPathError,
+} from './session.ts'
 import { normalizeInspectTarget, normalizeSelector } from './selector.ts'
 import {
   INSPECT_TARGET_SCHEMA,
@@ -51,7 +65,9 @@ import {
   describeStyle,
   formatAlignment,
   formatInterface,
+  formatModelSwitch,
   formatTmScore,
+  modelIndexOf,
   styleOf,
   summarizeSafely,
   tabOf,
@@ -64,8 +80,11 @@ const DEFAULT_CAPTURE_WIDTH = 1024
 const DEFAULT_CAPTURE_HEIGHT = 768
 const CAPTURE_TIMEOUT_MS = readPositiveInt('MOL4AGENT_CAPTURE_TIMEOUT_MS', 45_000)
 const INSPECT_TIMEOUT_MS = readPositiveInt('MOL4AGENT_INSPECT_TIMEOUT_MS', 20_000)
+const MEASURE_TIMEOUT_MS = readPositiveInt('MOL4AGENT_MEASURE_TIMEOUT_MS', 20_000)
 const ALIGN_TIMEOUT_MS = readPositiveInt('MOL4AGENT_ALIGN_TIMEOUT_MS', 45_000)
+const MODEL_TIMEOUT_MS = readPositiveInt('MOL4AGENT_MODEL_TIMEOUT_MS', 15_000)
 const TM_SCORE_TIMEOUT_MS = readPositiveInt('MOL4AGENT_TMSCORE_TIMEOUT_MS', 30_000)
+const SESSION_TIMEOUT_MS = readPositiveInt('MOL4AGENT_SESSION_TIMEOUT_MS', 45_000)
 
 /**
  * Process-wide scene log and capture hub.
@@ -87,6 +106,9 @@ const captures = (g[`${globalKey}captures`] ??= new CaptureHub()) as CaptureHub
 const inspections = (g[`${globalKey}inspections`] ??= new InspectHub()) as InspectHub
 const tmScores = (g[`${globalKey}tmScores`] ??= new TmScoreHub()) as TmScoreHub
 const aligns = (g[`${globalKey}aligns`] ??= new AlignHub()) as AlignHub
+const models = (g[`${globalKey}models`] ??= new ModelHub()) as ModelHub
+const sessionExports = (g[`${globalKey}sessionExports`] ??= new SessionExportHub()) as SessionExportHub
+const sessionImports = (g[`${globalKey}sessionImports`] ??= new SessionImportHub()) as SessionImportHub
 
 export default Plugin.define({
   id: 'mol4agent-opencode',
@@ -121,6 +143,10 @@ export default Plugin.define({
     const validateTarget = (scene: SceneSnapshot, selector: StructureSelector): void => {
       const record = recordOf(scene)
       if (record === undefined) return
+      // An imported session's structures only exist in the browser after Mol*
+      // restores the .molx; server-side summaries are unavailable, so let core
+      // decide whether the selector matches.
+      if (record.session !== undefined) return
       const active = activeStructures(scene)
       const activeIds = new Set(active.map(structure => structure.id))
       if (selector.structureId !== undefined) {
@@ -176,6 +202,74 @@ export default Plugin.define({
         }
         return data
       },
+      async fetchSession(input) {
+        const { sceneId, sessionID } = input as { sceneId: string; sessionID?: string }
+        const data = store.fetchSession(sceneId, sessionID)
+        if (data === undefined) throw new Error(`session scene ${sceneId} is no longer available`)
+        return data
+      },
+      async deliverSessionExport(input) {
+        const { exportId, data } = input as { exportId: string; data: string }
+        const bytes = decodeSessionExport(data)
+        if (bytes === undefined) return { ok: false }
+        return { ok: sessionExports.deliver(exportId, bytes) }
+      },
+      async failSessionExport(input) {
+        const { exportId, message } = input as { exportId: string; message: string }
+        sessionExports.fail(exportId, message)
+        return {}
+      },
+      async pendingSessionExports(input) {
+        const { sessionID } = input as { sessionID?: string }
+        return {
+          exports: sessionExports.pendingForSession(sessionID ?? '').map(request => ({
+            exportId: request.exportId,
+            sceneId: request.scene.sceneId,
+            path: request.scene.path,
+            label: request.scene.label,
+          })),
+        }
+      },
+      async deliverSessionImport(input) {
+        const { sessionID, sceneId, sessionId, version, size, structures } = input as {
+          sessionID?: string
+          sceneId: string
+          sessionId: string
+          version?: string
+          size: number
+          structures: readonly { id: string; label: string; format: string; path?: string }[]
+        }
+        const record = store.recordBySceneId(sceneId)
+        if (record === undefined) return { ok: false }
+        if (sessionID !== undefined && sessionID !== '' && record.sessionID !== sessionID) return { ok: false }
+        const restored = structures.map(structure => ({
+          id: structure.id,
+          path: structure.path ?? record.path,
+          label: structure.label,
+          format: structure.format as SceneSnapshot['format'],
+          binary: false,
+        }))
+        const delivered = sessionImports.deliver({
+          sessionID: record.sessionID,
+          sceneId,
+          sessionId,
+          version: version ?? 'unknown',
+          size,
+          structures: restored,
+        })
+        store.setImportedStructures(record.sessionID, sceneId, sessionId, restored, version)
+        return { ok: delivered }
+      },
+      async failSessionImport(input) {
+        const { sessionID, sceneId, sessionId, message } = input as {
+          sessionID?: string
+          sceneId: string
+          sessionId: string
+          message: string
+        }
+        sessionImports.fail(sessionID ?? '', sceneId, sessionId, message)
+        return {}
+      },
       async openPath(input) {
         const { path, cwd, base, sessionID } = input as {
           path: string
@@ -190,6 +284,19 @@ export default Plugin.define({
           const root = sessionID === undefined || sessionID === ''
             ? (cwd ?? process.cwd())
             : await sessionDirectory(sessionID)
+          if (isSessionPath(path)) {
+            const sourcePath = isAbsolute(path) ? path : resolve(root, base ?? '', path)
+            await inspectSessionFile(sourcePath, MAX_SESSION_BYTES)
+            const bytes = new Uint8Array(await readFile(sourcePath))
+            const scene = store.openSession(sessionID ?? '', {
+              path: sourcePath,
+              label: baseNameOf(sourcePath),
+              sessionId: randomUUID(),
+              bytes,
+            })
+            emitScene(sessionID ?? '', scene.path)
+            return { ok: true, path: sourcePath, tab: scene.path }
+          }
           const file = await resolveMoleculeFile(root, path, MAX_FILE_BYTES, new AbortController().signal, base)
           const scene = store.open(sessionID ?? '', {
             path: file.absolutePath,
@@ -274,6 +381,12 @@ export default Plugin.define({
         if (answer === undefined) return { ok: false }
         return { ok: aligns.deliver(sceneId, commandIndex, answer) }
       },
+      async deliverModel(input) {
+        const { sceneId, commandIndex } = input as { sceneId: string; commandIndex: number }
+        const answer = modelAnswerOf(input)
+        if (answer === undefined) return { ok: false }
+        return { ok: models.deliver(sceneId, commandIndex, answer) }
+      },
       async deliverTmScore(input) {
         const { tmScoreId } = input as { tmScoreId: string }
         const answer = tmScoreAnswerOf(input)
@@ -312,6 +425,16 @@ export default Plugin.define({
     }): void => {
       void registration.events.emit('capture', capture)
     }
+    const emitSessionExport = (request: {
+      sessionID: string
+      exportId: string
+      sceneId: string
+      path: string
+      label: string
+    }): void => {
+      void registration.events.emit('sessionExport', request)
+    }
+
     const emitInspect = (inspect: {
       sessionID: string
       inspectId: string
@@ -351,6 +474,50 @@ export default Plugin.define({
       })
     }
 
+    /**
+     * Resolve a numeric measurement from the live viewer.
+     *
+     * The command itself is already appended; an inspection failure only omits
+     * the optional number, it never removes the measurement from the scene.
+     */
+    const measureValue = async (
+      sessionID: string,
+      scene: SceneSnapshot,
+      targets: readonly StructureSelector[],
+      kind: 'distance' | 'angle' | 'dihedral',
+      signal: AbortSignal,
+    ): Promise<number | undefined> => {
+      try {
+        const pending = targets.map(target => inspections.enqueue({
+          sessionID,
+          scene,
+          request: { target, detail: 'residues' },
+        }))
+        for (const request of pending) {
+          emitInspect({
+            sessionID,
+            inspectId: request.queryId,
+            sceneId: scene.sceneId,
+            path: scene.path,
+            label: scene.label,
+            request: request.request,
+          })
+        }
+        const answers = await Promise.all(pending.map(request =>
+          inspections.wait(request.queryId, MEASURE_TIMEOUT_MS, signal)))
+        const centers: Point[] = []
+        for (const answer of answers) {
+          if (!answer.ok) return undefined
+          const center = centerOf(answer.result)
+          if (center === undefined) return undefined
+          centers.push(center)
+        }
+        return measurementValue(kind, centers)
+      } catch {
+        return undefined
+      }
+    }
+
     // ---- Tools --------------------------------------------------------------
 
     await ctx.tool.transform((editor) => {
@@ -358,8 +525,9 @@ export default Plugin.define({
         name: 'mol_info',
         description:
           'Summarize a molecular structure file (PDB, mmCIF, SDF, MOL2, XYZ, GRO, ...) without opening '
-          + 'the viewer. Returns chains, residue/atom counts, and ligands. Use it before choosing chains '
-          + 'or residues; never read a whole structure file as plain text.',
+          + 'the viewer. Returns chains, residue/atom counts, and ligands. Coordinate-only XYZ and water '
+          + 'GRO files are reported as a small molecule/water rather than a polymer. Use it before '
+          + 'choosing chains or residues; never read a whole structure file as plain text.',
         input: {
           type: 'object',
           properties: { path: { type: 'string', minLength: 1 } },
@@ -378,10 +546,12 @@ export default Plugin.define({
         name: 'mol_inspect',
         description:
           'Read what the molecular viewer currently shows: residue/atom identity, coordinates, '
-          + 'per-component counts (waters, ligands, amino-acid types), and how the target is drawn '
-          + '(representation type, colour theme, size theme, resolved colour). '
-          + 'Answers come from the live Mol* page, so they include changes a human made by clicking or '
-          + 'through the Mol* panel. Use it instead of parsing the structure file. Read-only: it changes nothing.',
+          + 'per-component counts (waters, ligands, amino-acid types), the current zero-based model '
+          + 'index and trajectory frame count, Mol* secondary structure (helix/sheet/turn/bend/none) '
+          + 'from the loaded structure, and how the target is drawn (representation type, colour theme, '
+          + 'size theme, resolved colour). Answers come from the live Mol* page, so they include changes '
+          + 'a human made by clicking or through the Mol* panel. Use it instead of parsing the structure '
+          + 'file or recomputing secondary structure. Read-only: it changes nothing.',
         input: {
           type: 'object',
           properties: {
@@ -393,8 +563,9 @@ export default Plugin.define({
             target: {
               ...INSPECT_TARGET_SCHEMA,
               description:
-                'What to inspect. Omit for the whole structure. Accepts any selector, plus '
-                + '{"kind":"selection"} for what is currently selected and {"kind":"focus"} for the last clicked location.',
+                'What to inspect. Omit for the whole structure. Accepts any selector (for example '
+                + '{"kind":"secondary-structure","value":"sheet"}), plus {"kind":"selection"} for what '
+                + 'is currently selected and {"kind":"focus"} for the last clicked location.',
             },
             detail: {
               enum: INSPECT_DETAILS,
@@ -490,7 +661,8 @@ export default Plugin.define({
           'Download a molecular structure from an online database and save it to a path. Use it when '
           + 'the user names a database entry instead of a local file: PDB ids (1crn), AlphaFold UniProt '
           + 'accessions (P00533), PubChem CIDs or names (2244, aspirin), or ChEMBL ids (CHEMBL25). '
-          + 'Returns the saved path and a structure summary; use mol_open with that path to display it.',
+          + 'Returns the saved path and a structure summary; for RCSB BCIF it reads the matching mmCIF '
+          + 'once to fill the summary while saving the BCIF file. Use mol_open with that path to display it.',
         input: {
           type: 'object',
           properties: {
@@ -546,11 +718,12 @@ export default Plugin.define({
             label: baseNameOf(targetPath),
             bytes: download.bytes,
           }
+          const summaryOverride = await summarizeBcifCounterpart(source, context.signal)
           return {
             content:
               `Downloaded ${source.description} from ${download.url}\n`
               + `saved: ${targetPath} (${download.bytes.byteLength} bytes)\n\n`
-              + describeFile(file)
+              + describeFile(file, summaryOverride)
               + `\n\nUse mol_open with path "${targetPath}" to display it.`,
           }
         },
@@ -559,14 +732,21 @@ export default Plugin.define({
       editor.add({
         name: 'mol_open',
         description:
-          'Open a molecular structure in the mol4agent 3D viewer (in the side panel) and make it the '
-          + 'active scene. Optionally set the representation/color and highlight a selection. Returns the '
-          + 'tab id (absolute path) for the scene tools. The viewer updates when later '
-          + 'mol_style/mol_select/mol_focus/mol_measure calls run.',
+          'Open a molecular structure or a native Mol* .molx session in the mol4agent 3D viewer (in the '
+          + 'side panel) and make it the active scene. A .molx always gets its own tab and restores the '
+          + 'bundled structures, styles, camera, measurements, labels, and selections. For a multi-model '
+          + 'structure, pass model (zero-based; default 0) to choose the initial model. Optionally set the '
+          + 'representation/color and highlight a selection. Returns the tab id (absolute path) for the '
+          + 'scene tools. The viewer updates when later mol_style/mol_select/mol_focus/mol_model calls run.',
         input: {
           type: 'object',
           properties: {
             path: { type: 'string', minLength: 1 },
+            model: {
+              type: 'integer',
+              minimum: 0,
+              description: 'Zero-based model/frame index to display for a multi-model structure. Defaults to 0.',
+            },
             ...STYLE_SCHEMA,
             select: SELECTOR_SCHEMA,
             focus: { type: 'boolean' },
@@ -577,6 +757,7 @@ export default Plugin.define({
         execute: async (input, context) => {
           const args = input as {
             path: string
+            model?: number
             type?: string
             color?: string
             colorParams?: { value?: string | number }
@@ -585,12 +766,73 @@ export default Plugin.define({
           }
           const cwd = await sessionDirectory(context.sessionID)
           if (args.colorParams !== undefined) assertColorParams(args.colorParams)
+          if (isSessionPath(args.path)) {
+            const sourcePath = resolveSessionImportPath(cwd, args.path)
+            let info
+            try {
+              info = await inspectSessionFile(sourcePath, MAX_SESSION_BYTES)
+            } catch (reason) {
+              throw new Error(reason instanceof Error ? reason.message : String(reason))
+            }
+            const bytes = new Uint8Array(await readFile(sourcePath))
+            const previousScene = store.snapshot(context.sessionID, sourcePath)
+            const previousRecord = previousScene === null ? undefined : store.recordBySceneId(previousScene.sceneId)
+            const previousActive = store.active(context.sessionID)
+            const sceneId = randomUUID()
+            const sessionId = randomUUID()
+            const waiting = sessionImports.wait(
+              context.sessionID,
+              sceneId,
+              sessionId,
+              SESSION_TIMEOUT_MS,
+              context.signal,
+            )
+            const scene = store.openSession(context.sessionID, {
+              sceneId,
+              path: sourcePath,
+              label: baseNameOf(sourcePath),
+              sessionId,
+              bytes,
+            })
+            emitScene(context.sessionID, scene.path)
+            let imported
+            try {
+              imported = await waiting
+            } catch (reason) {
+              if (previousRecord !== undefined) store.restoreRecord(context.sessionID, previousRecord)
+              else store.closeTab(context.sessionID, sourcePath)
+              store.activate(context.sessionID, previousActive)
+              emitScene(context.sessionID, sourcePath)
+              throw reason
+            }
+            store.setImportedStructures(
+              context.sessionID,
+              sceneId,
+              sessionId,
+              imported.structures,
+              imported.version,
+            )
+            const list = imported.structures.length === 0
+              ? 'the session contains no molecular structures'
+              : imported.structures.map(structure => `- ${structure.id}: ${structure.label} (${structure.format})`).join('\n')
+            return {
+              content: `Opened Mol* session ${baseNameOf(sourcePath)} (${info.size} bytes, Mol* ${imported.version}) in tab ${scene.path}.\n`
+                + `${imported.structures.length} structure${imported.structures.length === 1 ? '' : 's'} restored:\n${list}`,
+            }
+          }
           const style = styleOf({ type: args.type as never, color: args.color as never, colorParams: args.colorParams })
           const file = await resolveMoleculeFile(cwd, args.path, MAX_FILE_BYTES, context.signal)
+          const model = modelIndexOf(args.model ?? 0)
+          const summary = summarizeSafely(file.bytes, file.format)
+          if (summary !== undefined && summary.modelCount > 0 && model >= summary.modelCount) {
+            throw new Error(
+              `model index ${model} is out of range; ${file.label} has `
+              + `${summary.modelCount} model${summary.modelCount === 1 ? '' : 's'} (0-${summary.modelCount - 1})`,
+            )
+          }
           const commands: MolCommand[] = [{ op: 'represent', style }]
           const target = args.select === undefined ? undefined : normalizeSelector(args.select)
           if (target !== undefined) {
-            const summary = summarizeSafely(file.bytes, file.format)
             validateSelectorAgainst(summary, file.bytes, file.format, target)
             commands.push({ op: 'select', target, mode: 'highlight', ...(args.focus === true ? { focus: true } : {}) })
           } else if (args.focus === true) {
@@ -602,12 +844,14 @@ export default Plugin.define({
             format: file.format,
             bytes: file.bytes,
             commands,
+            model,
           })
           emitScene(context.sessionID, scene.path)
           return {
             content:
-              `${describeFile(file)}\n\nOpened ${file.label} in the mol4agent viewer (tab: ${scene.path}). `
-              + 'Primary structure id: "structure". Use mol_style, mol_select, mol_focus, mol_measure, '
+              `${describeFile(file)}\n\nModel index ${model} selected (zero-based).\n\n`
+              + `Opened ${file.label} in the mol4agent viewer (tab: ${scene.path}). `
+              + 'Primary structure id: "structure". Use mol_style, mol_select, mol_focus, mol_model, mol_measure, '
               + 'mol_inspect, or mol_capture with this tab to operate it.',
           }
         },
@@ -722,6 +966,108 @@ export default Plugin.define({
           if (structures.length === 0) lines.push('- none')
           lines.push('</structures>')
           return { content: lines.join('\n') }
+        },
+      })
+
+      editor.add({
+        name: 'mol_export_session',
+        description:
+          'Save the active viewer tab as a native Mol* .molx session file. The session includes the '
+          + 'loaded structure data (also local files), multiple structures, representations, colours, '
+          + 'visibility, camera, measurements, labels, and selections. Reopen it with mol_open '
+          + 'or the official Mol* Open/Session controls.',
+        input: {
+          type: 'object',
+          properties: {
+            tab: { type: 'string' },
+            path: {
+              type: 'string',
+              description: 'Destination .molx path on the session server. Defaults to '
+                + '.mol4agent/sessions/session-<timestamp>.molx. A directory or a suffix-less path gets .molx appended.',
+            },
+          },
+          additionalProperties: false,
+        },
+        execute: async (input, context) => {
+          const args = input as { tab?: string; path?: string }
+          const scene = requireScene(context.sessionID, 'export a session from', tabOf(args))
+          const cwd = await sessionDirectory(context.sessionID)
+          let targetPath: string
+          try {
+            targetPath = resolveSessionExportPath(cwd, args.path)
+          } catch (reason) {
+            if (reason instanceof SessionPathError) throw new Error(reason.message)
+            throw reason
+          }
+          const request = sessionExports.enqueue({ sessionID: context.sessionID, scene })
+          emitSessionExport({
+            sessionID: request.sessionID,
+            exportId: request.exportId,
+            sceneId: request.scene.sceneId,
+            path: request.scene.path,
+            label: request.scene.label,
+          })
+          const bytes = await sessionExports.wait(request.exportId, SESSION_TIMEOUT_MS, context.signal)
+          if (bytes.byteLength > MAX_SESSION_BYTES) {
+            throw new Error(`the session is too large (${bytes.byteLength} bytes; limit ${MAX_SESSION_BYTES})`)
+          }
+          try {
+            await mkdir(dirname(targetPath), { recursive: true })
+            const temporary = `${targetPath}.${request.exportId}.tmp`
+            await writeFile(temporary, bytes)
+            await rename(temporary, targetPath)
+          } catch (reason) {
+            throw new Error(`could not write ${targetPath}: ${reason instanceof Error ? reason.message : String(reason)}`)
+          }
+          return { content: `Saved the ${bytes.byteLength}-byte Mol* session to ${targetPath}.` }
+        },
+      })
+
+      editor.add({
+        name: 'mol_model',
+        description:
+          'Switch the displayed model/frame of one loaded multi-model structure. Model indexes are '
+          + 'zero-based; switching keeps the representation, colours, camera, measurements, and the rest '
+          + 'of the tab intact. Use mol_inspect after switching to read the current model coordinates, '
+          + 'secondary structure, and styles.',
+        input: {
+          type: 'object',
+          properties: {
+            tab: { type: 'string' },
+            structureId: {
+              type: 'string',
+              minLength: 1,
+              description: 'Structure id whose model changes. Defaults to "structure".',
+            },
+            model: {
+              type: 'integer',
+              minimum: 0,
+              description: 'Zero-based model/frame index, e.g. 0 for the first model or 9 for the tenth.',
+            },
+          },
+          required: ['model'],
+          additionalProperties: false,
+        },
+        execute: async (input, context) => {
+          const args = input as { tab?: string; structureId?: string; model?: unknown }
+          const tab = tabOf(args)
+          const scene = requireScene(context.sessionID, 'switch models in', tab)
+          const structureId = args.structureId ?? 'structure'
+          if (!activeStructures(scene).some(structure => structure.id === structureId)) {
+            throw new Error(
+              `no active structure with id "${structureId}" in this tab; `
+              + `available: ${activeStructures(scene).map(structure => structure.id).join(', ')}`,
+            )
+          }
+          const model = modelIndexOf(args.model)
+          const next = store.push(context.sessionID, tab ?? null, { op: 'model', structureId, model })
+          if (next === null) throw new Error('open a structure with mol_open before switching models')
+          const commandIndex = next.commands.length - 1
+          const waiting = models.wait(scene.sceneId, commandIndex, MODEL_TIMEOUT_MS, context.signal)
+          emitScene(context.sessionID)
+          const answer = await waiting
+          if (!answer.ok) throw new Error(answer.message)
+          return { content: formatModelSwitch(structureId, answer.model, answer.modelCount) }
         },
       })
 
@@ -858,7 +1204,9 @@ export default Plugin.define({
         description:
           'Change the representation or color theme of an open structure. Replaces the current '
           + 'representations by default; pass replace:false to keep them and overlay the new style. '
-          + 'target narrows only the part the new representation covers. Pass `tab` '
+          + 'Representation type `licorice` means bond-only sticks; `ball-and-stick` shows spheres plus sticks. '
+          + 'target narrows only the part the new representation covers, and '
+          + '{"kind":"secondary-structure","value":"sheet"} styles every sheet residue. Pass `tab` '
           + '(the path mol_open returned) to target a specific open structure; defaults to the active one.',
         input: {
           type: 'object',
@@ -968,8 +1316,8 @@ export default Plugin.define({
         name: 'mol_measure',
         description:
           'Add a distance (exactly 2 targets), angle (exactly 3 targets), or dihedral (exactly 4 targets) '
-          + 'measurement between atomic selections in an open viewer. Pass `tab` to target a specific open '
-          + 'structure; defaults to the active one.',
+          + 'measurement between atomic selections in an open viewer and report the numeric value from the '
+          + 'live residue centres. Pass `tab` to target a specific open structure; defaults to the active one.',
         input: {
           type: 'object',
           properties: {
@@ -995,9 +1343,13 @@ export default Plugin.define({
             }
           }
           for (const target of targets) validateTarget(scene, target)
-          store.push(context.sessionID, tab ?? null, { op: 'measure', kind: args.kind, targets })
+          const next = store.push(context.sessionID, tab ?? null, { op: 'measure', kind: args.kind, targets })
           emitScene(context.sessionID)
-          return { content: `Added a ${args.kind} measurement.` }
+          const value = await measureValue(context.sessionID, next ?? scene, targets, args.kind, context.signal)
+          const numeric = value === undefined
+            ? ''
+            : `: ${value.toFixed(2)} ${measurementUnit(args.kind)} (residue centres)`
+          return { content: `Added a ${args.kind} measurement${numeric}.` }
         },
       })
 
@@ -1058,6 +1410,26 @@ export default Plugin.define({
     return () => {}
   },
 })
+
+/**
+ * BCIF is renderable but not summarizable from its bytes by core. For an RCSB
+ * BCIF download, read the matching mmCIF once so `mol_fetch` can still return a
+ * useful summary; the saved artifact remains the requested BCIF file.
+ */
+async function summarizeBcifCounterpart(source: ResolvedSource, signal: AbortSignal) {
+  if (source.sourceDb !== 'rcsb-bcif') return undefined
+  const url = `https://files.rcsb.org/download/${source.entryId.toUpperCase()}.cif`
+  try {
+    const abort = AbortSignal.any([signal, AbortSignal.timeout(FETCH_TIMEOUT_MS)])
+    const response = await fetch(url, { signal: abort })
+    if (!response.ok) return undefined
+    const bytes = new Uint8Array(await response.arrayBuffer())
+    if (bytes.byteLength > MAX_FILE_BYTES) return undefined
+    return summarizeSafely(bytes, 'mmcif')
+  } catch {
+    return undefined
+  }
+}
 
 async function saveCapture(root: string, captureId: string, png: Uint8Array): Promise<string> {
   const directory = join(root, '.mol4agent', 'captures')

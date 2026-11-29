@@ -9,10 +9,11 @@
  *
  * @module @gcszhn/mol4agent-core/inspect-mol
  */
-import { Structure, StructureElement, StructureProperties, Unit } from 'molstar/lib/mol-model/structure'
-import type { Vec3 } from 'molstar/lib/mol-math/linear-algebra'
+import { Structure, StructureElement, StructureProperties, Unit } from 'molstar/lib/mol-model/structure.js'
+import { SecondaryStructureProvider } from 'molstar/lib/mol-model-props/computed/secondary-structure.js'
+import type { Vec3 } from 'molstar/lib/mol-math/linear-algebra.js'
 import { centroid, kindOfEntity, type ResidueRecord } from './inspect.ts'
-import type { InspectAtom, InspectVector } from './protocol.ts'
+import type { InspectAtom, InspectSecondaryStructure, InspectVector } from './protocol.ts'
 
 /** Residues plus totals extracted from one target's locations. */
 export interface ExtractedStructure {
@@ -28,6 +29,7 @@ interface PendingResidue {
   readonly labelSeqId: number
   readonly compId: string
   readonly kind: ResidueRecord['kind']
+  readonly secondaryStructure?: InspectSecondaryStructure
   readonly points: InspectVector[]
   readonly atoms: InspectAtom[]
 }
@@ -37,6 +39,22 @@ function optional(read: () => number): number | undefined {
   try {
     const value = read()
     return Number.isFinite(value) ? value : undefined
+  } catch {
+    return undefined
+  }
+}
+
+function secondaryStructureOf(loc: StructureElement.Location): InspectSecondaryStructure | undefined {
+  if (SecondaryStructureProvider.get(loc.structure).value === undefined) return undefined
+  try {
+    const ss = StructureProperties.residue.secondary_structure_type(loc)
+    // SecondaryStructureType.Flag is an ambient const enum; use its stable
+    // bit values instead of importing it under verbatimModuleSyntax.
+    if ((ss & 2) !== 0) return 'helix'
+    if ((ss & 4) !== 0) return 'sheet'
+    if ((ss & 16) !== 0) return 'turn'
+    if ((ss & 8) !== 0) return 'bend'
+    return ss === 0 ? 'none' : 'other'
   } catch {
     return undefined
   }
@@ -85,6 +103,9 @@ export function extractResidues(lociList: readonly StructureElement.Loci[]): Ext
           labelSeqId,
           compId,
           kind: kindOfEntity(StructureProperties.entity.type(loc), StructureProperties.entity.subtype(loc)),
+          ...(kindOfEntity(StructureProperties.entity.type(loc), StructureProperties.entity.subtype(loc)) === 'polymer'
+            ? { secondaryStructure: secondaryStructureOf(loc) }
+            : {}),
           points: [],
           atoms: [],
         }
@@ -118,6 +139,7 @@ export function extractResidues(lociList: readonly StructureElement.Loci[]): Ext
       labelSeqId: pending.labelSeqId,
       compId: pending.compId,
       kind: pending.kind,
+      ...(pending.secondaryStructure === undefined ? {} : { secondaryStructure: pending.secondaryStructure }),
       center: centroid(pending.points),
       atoms: pending.atoms,
     })

@@ -50,9 +50,21 @@ export interface SceneSnapshot {
   readonly commands: readonly MolCommand[]
   /** Every structure ever added to this scene, in add order. */
   readonly structures: readonly SceneStructureSnapshot[]
+  /** Initial zero-based model/frame of the primary structure. */
+  readonly model?: number
+  /** Present when the tab was restored from a native .molx session. */
+  readonly session?: SceneSessionSnapshot
 }
 
 /** One open structure plus its bytes and cumulative command log. */
+export interface SceneSessionSnapshot {
+  /** Changes on every import; the GUI restores when it differs. */
+  readonly id: string
+  /** Mol* plugin version that produced the session, when known. */
+  readonly version?: string
+  readonly size: number
+}
+
 export interface SceneRecord {
   readonly sceneId: string
   readonly sessionID: string
@@ -63,10 +75,15 @@ export interface SceneRecord {
   readonly bytes: Uint8Array
   readonly commands: readonly MolCommand[]
   readonly revision: number
+  /** Initial zero-based model/frame of the primary structure. */
+  readonly model?: number
   /** The primary structure and every structure added later. */
   readonly structures: readonly SceneStructureRecord[]
   /** Parsed once on open; used for early selector validation. */
   readonly summary?: StructureSummary
+  /** Native .molx bytes when this tab was restored from a session. */
+  readonly sessionBytes?: Uint8Array
+  readonly session?: SceneSessionSnapshot
 }
 
 interface SessionState {
@@ -97,6 +114,8 @@ export class SceneStore {
     readonly format: MolFormat
     readonly bytes: Uint8Array
     readonly commands: readonly MolCommand[]
+    /** Initial zero-based model/frame of the primary structure. */
+    readonly model?: number
   }): SceneSnapshot {
     const state = this.bucket(sessionID)
     const previous = state.tabs.get(input.path)
@@ -113,6 +132,7 @@ export class SceneStore {
       commands: input.commands,
       revision: 1,
       structures: [primary],
+      ...(input.model === undefined ? {} : { model: input.model }),
       ...(primary.summary === undefined ? {} : { summary: primary.summary }),
     }
     state.tabs.set(input.path, record)
@@ -170,6 +190,175 @@ export class SceneStore {
     state.tabs.set(target, record)
     this.byId.set(record.sceneId, record)
     return snapshotOf(record)
+  }
+
+  /**
+   * Open a new tab backed by a native `.molx` session.
+   *
+   * The tab is keyed by the session path and gets a new scene id, so it is an
+   * independent viewer tab; the structures are filled in after the GUI imports.
+   */
+  openSession(sessionID: string, input: {
+    readonly sceneId?: string
+    readonly path: string
+    readonly label: string
+    readonly sessionId: string
+    readonly bytes: Uint8Array
+    readonly version?: string
+  }): SceneSnapshot {
+    const state = this.bucket(sessionID)
+    const previous = state.tabs.get(input.path)
+    if (previous !== undefined) this.byId.delete(previous.sceneId)
+    const record: SceneRecord = {
+      sceneId: input.sceneId ?? randomUUID(),
+      sessionID,
+      path: input.path,
+      label: input.label,
+      format: 'pdb',
+      binary: false,
+      bytes: new Uint8Array(),
+      commands: [],
+      revision: 1,
+      structures: [],
+      sessionBytes: input.bytes,
+      session: {
+        id: input.sessionId,
+        size: input.bytes.byteLength,
+        ...(input.version === undefined ? {} : { version: input.version }),
+      },
+    }
+    state.tabs.set(input.path, record)
+    this.byId.set(record.sceneId, record)
+    state.activePath = input.path
+    this.evict(state, input.path)
+    return snapshotOf(record)
+  }
+
+  /** Set the active tab path (used to restore it after a failed open). */
+  activate(sessionID: string, path: string | null): void {
+    this.bucket(sessionID).activePath = path
+  }
+
+  /** Close one tab and forget its scene id. */
+  closeTab(sessionID: string, path: string): void {
+    const state = this.bucket(sessionID)
+    const record = state.tabs.get(path)
+    if (record === undefined) return
+    state.tabs.delete(path)
+    this.byId.delete(record.sceneId)
+    if (state.activePath === path) state.activePath = null
+  }
+
+  /**
+   * Replace one tab's scene with a native `.molx` session.
+   *
+   * The tab key and scene id are kept so the panel's existing viewer follows
+   * the change; the structures are unknown until the GUI imports the file.
+   */
+  importSession(sessionID: string, path: string | null, input: {
+    readonly sessionId: string
+    readonly label: string
+    readonly format: MolFormat
+    readonly bytes: Uint8Array
+    readonly version?: string
+  }): SceneSnapshot | null {
+    const state = this.bucket(sessionID)
+    const target = path ?? state.activePath
+    if (target === null) return null
+    const current = state.tabs.get(target)
+    if (current === undefined) return null
+    const record: SceneRecord = {
+      ...current,
+      label: input.label,
+      format: input.format,
+      binary: isBinaryFormat(input.format),
+      bytes: new Uint8Array(),
+      structures: [],
+      commands: [],
+      revision: current.revision + 1,
+      sessionBytes: input.bytes,
+      session: {
+        id: input.sessionId,
+        size: input.bytes.byteLength,
+        ...(input.version === undefined ? {} : { version: input.version }),
+      },
+    }
+    state.tabs.set(target, record)
+    this.byId.set(record.sceneId, record)
+    return snapshotOf(record)
+  }
+
+  /** Put a captured record back after a failed session import. */
+  restoreRecord(sessionID: string, record: SceneRecord): SceneSnapshot | null {
+    const state = this.bucket(sessionID)
+    const tabPath = [...state.tabs.entries()].find(([, candidate]) => candidate.sceneId === record.sceneId)?.[0]
+    const restored: SceneRecord = { ...record, revision: record.revision + 1 }
+    if (tabPath !== undefined) state.tabs.set(tabPath, restored)
+    this.byId.set(restored.sceneId, restored)
+    return snapshotOf(restored)
+  }
+
+  /** Native `.molx` bytes for a tab restored from a session, base64-encoded. */
+  fetchSession(sceneId: string, sessionID?: string): {
+    sceneId: string
+    sessionId: string
+    version?: string
+    size: number
+    data: string
+  } | undefined {
+    const record = this.byId.get(sceneId)
+    if (record === undefined || record.sessionBytes === undefined || record.session === undefined) return undefined
+    if (sessionID !== undefined && record.sessionID !== sessionID) return undefined
+    return {
+      sceneId: record.sceneId,
+      sessionId: record.session.id,
+      ...(record.session.version === undefined ? {} : { version: record.session.version }),
+      size: record.session.size,
+      data: bytesToBase64(record.sessionBytes),
+    }
+  }
+
+  /** Record the structures the GUI restored from a session. */
+  setImportedStructures(
+    sessionID: string,
+    sceneId: string,
+    sessionId: string,
+    structures: readonly SceneStructureSnapshot[],
+    version?: string,
+  ): SceneSnapshot | null {
+    const record = this.byId.get(sceneId)
+    if (record === undefined || record.sessionID !== sessionID) return null
+    if (record.session?.id !== sessionId) return null
+    const primary = structures[0]
+    const records: SceneStructureRecord[] = structures.map(structure => ({
+      id: structure.id,
+      path: structure.path,
+      label: structure.label,
+      format: structure.format,
+      binary: isBinaryFormat(structure.format),
+      bytes: new Uint8Array(),
+    }))
+    const next: SceneRecord = {
+      ...record,
+      structures: records,
+      // The tab keeps the label it was opened/imported with (the `.molx` file
+      // name for a session tab), not the first restored structure. Overwriting
+      // it here renames every session tab to the primary structure's label
+      // (for example "7czd.pdb") when the next scene event refreshes the
+      // panel's tab list. Unlike DSH, OpenCode's `importSession` can replace a
+      // non-`.molx` tab, so preserve the label unconditionally.
+      ...(primary === undefined ? {} : { format: primary.format }),
+      revision: record.revision + 1,
+      session: {
+        ...record.session,
+        ...(version === undefined ? {} : { version }),
+      },
+    }
+    const state = this.bucket(sessionID)
+    const tabPath = [...state.tabs.entries()].find(([, candidate]) => candidate.sceneId === sceneId)?.[0]
+    if (tabPath !== undefined) state.tabs.set(tabPath, next)
+    this.byId.set(sceneId, next)
+    return snapshotOf(next)
   }
 
   /** The active tab path for a session, or null. */
@@ -301,6 +490,7 @@ function snapshotOf(record: SceneRecord): SceneSnapshot {
     binary: record.binary,
     revision: record.revision,
     commands: record.commands,
+    ...(record.model === undefined ? {} : { model: record.model }),
     structures: record.structures.map(structure => ({
       id: structure.id,
       path: structure.path,
@@ -308,6 +498,7 @@ function snapshotOf(record: SceneRecord): SceneSnapshot {
       format: structure.format,
       binary: structure.binary,
     })),
+    ...(record.session === undefined ? {} : { session: record.session }),
   }
 }
 

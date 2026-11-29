@@ -19,6 +19,7 @@ import {
   type StructureSummary,
 } from '@gcszhn/mol4agent-core/protocol'
 import { summarizeStructure } from '@gcszhn/mol4agent-core/parse'
+import { classifySummaryForDisplay } from '@gcszhn/mol4agent-core/summary'
 import type { InterfaceResult } from './interface.ts'
 import type { ResolvedMoleculeFile } from './paths.ts'
 import { normalizeSelector } from './selector.ts'
@@ -27,7 +28,8 @@ import { normalizeSelector } from './selector.ts'
 export const SELECTOR_DESCRIPTION =
   'A StructureSelector object. Examples: {"kind":"ligand"}, {"kind":"protein"}, '
   + '{"kind":"chain","chain":"A"}, {"kind":"residues","chain":"A","start":10,"end":25}, '
-  + '{"kind":"residue","chain":"A","index":42}, {"kind":"comp","compId":"ATP"}. '
+  + '{"kind":"residue","chain":"A","index":42}, {"kind":"comp","compId":"ATP"}, '
+  + '{"kind":"secondary-structure","value":"sheet"}. '
   + 'Add "structureId" to target one structure when several are loaded.'
 
 /** Optional structure scope every selector variant accepts. */
@@ -75,6 +77,16 @@ export const SELECTOR_SCHEMA = {
     },
     {
       type: 'object',
+      properties: {
+        kind: { enum: ['secondary-structure'] },
+        ...STRUCTURE_SCOPE_SCHEMA,
+        value: { enum: ['helix', 'sheet'] },
+      },
+      required: ['kind', 'value'],
+      additionalProperties: false,
+    },
+    {
+      type: 'object',
       properties: { kind: { enum: ['schema'] }, ...STRUCTURE_SCOPE_SCHEMA, schema: { type: 'object' } },
       required: ['kind', 'schema'],
       additionalProperties: false,
@@ -96,7 +108,11 @@ export const INSPECT_TARGET_SCHEMA = {
 
 /** JSON Schema fields for the style parameters shared by mol_open/mol_style. */
 export const STYLE_SCHEMA = {
-  type: { enum: REPRESENTATION_TYPES },
+  type: {
+    enum: REPRESENTATION_TYPES,
+    description: 'Representation type; `licorice` means bond-only sticks, `ball-and-stick` shows spheres plus '
+      + 'sticks. Mol* has no separate `stick` type; use `licorice` when the user asks for sticks.',
+  },
   color: { enum: COLOR_THEMES },
   colorParams: {
     type: 'object',
@@ -175,19 +191,42 @@ export function describeSelector(value: { readonly kind: string } & Record<strin
     case 'residue': return `residue ${String(value.chain ?? '')}${String(value.index)}`.trim()
     case 'residues': return `residues ${String(value.chain ?? '')}${String(value.start)}-${String(value.end)}`.trim()
     case 'comp': return `residues named ${String(value.compId)}`
+    case 'secondary-structure':
+      return value.value === 'sheet' ? 'beta sheet residues' : 'helix residues'
     default: return value.kind
   }
 }
 
+/**
+ * Validate a zero-based model/frame index from a tool argument.
+ *
+ * The Mol* command itself bounds the index against the trajectory frame count;
+ * this guard only rejects shapes the protocol cannot represent.
+ */
+export function modelIndexOf(value: unknown): number {
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < 0) {
+    throw new Error('model must be a non-negative integer (zero-based)')
+  }
+  return value
+}
+
+/** Model-facing summary of one successful model switch. */
+export function formatModelSwitch(structureId: string, model: number, modelCount: number): string {
+  return `Switched ${structureId} to model index ${model} `
+    + `(${model + 1} / ${modelCount}, zero-based index ${model}). `
+    + 'Use mol_inspect to read the current coordinates and styles.'
+}
+
 /** Human-readable summary of a resolved file (never dumps the raw structure). */
-export function describeFile(file: ResolvedMoleculeFile): string {
+export function describeFile(file: ResolvedMoleculeFile, summaryOverride?: StructureSummary): string {
   const head = `<structure path="${escapeAttribute(file.absolutePath)}" format="${file.format}" bytes="${file.bytes.byteLength}">`
   let summary: StructureSummary
   try {
-    summary = summarizeStructure({ data: file.bytes, format: file.format, label: file.label })
+    summary = summaryOverride ?? summarizeStructure({ data: file.bytes, format: file.format, label: file.label })
   } catch {
     return `${head}\n(summary unavailable for this format; the viewer can still render it)\n</structure>`
   }
+  summary = classifySummaryForDisplay(file.format, summary)
   const chains = summary.chains.length === 0
     ? '(none)'
     : summary.chains

@@ -8,8 +8,8 @@
  *
  * @module @gcszhn/mol4agent-deepseekharness/host/tools
  */
-import { mkdir, writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { mkdir, rename, writeFile } from 'node:fs/promises'
+import { dirname, join } from 'node:path'
 import type { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { ImageAttachmentRef } from '@deepseek-ai/dsh-attachment'
@@ -32,30 +32,52 @@ import {
 } from '@gcszhn/mol4agent-core/protocol'
 import { SOURCE_DATABASES, resolveSource, type ResolvedSource } from '@gcszhn/mol4agent-core/sources'
 import { summarizeStructure } from '@gcszhn/mol4agent-core/parse'
-import { baseNameOf } from '../formats.ts'
+import { centerOf, measurementUnit, measurementValue, type Point } from '@gcszhn/mol4agent-core/measure'
+import { classifySummaryForDisplay } from '@gcszhn/mol4agent-core/summary'
+import { baseNameOf, isMolxFile } from '../formats.ts'
 import { canonicalTabPath } from '../tab-path.ts'
 import { normalizeSelector } from '../selector.ts'
 import { nextStructureId, resolveAddStructureId, structuresOfScene, type MolSceneState, type MolSceneStructure, type MolSessionState } from '../state.ts'
 import type { AlignHub } from './align.ts'
+import type { ModelHub } from './model.ts'
 import type { TmScoreHub } from './tm-score.ts'
 import { captureFileName, type CaptureHub } from './capture.ts'
-import { downloadMoleculeSource, FetchTargetError, resolveFetchTarget } from './fetch.ts'
+import {
+  downloadMoleculeSource,
+  FetchTargetError,
+  resolveFetchTarget,
+  summarizeBcifCounterpart,
+} from './fetch.ts'
 import { formatInspectResult } from './format-inspect.ts'
 import type { InspectHub } from './inspect.ts'
 import { findInterfaceResidues, type InterfaceResult } from './interface.ts'
 import { resolveMoleculeFile, type ResolvedMoleculeFile } from './paths.ts'
+import type { SessionExportHub, SessionImportHub } from './session.ts'
+import {
+  SessionPathError,
+  inspectSessionFile,
+  resolveSessionExportPath,
+  resolveSessionImportPath,
+} from './session-path.ts'
 
 export interface MolToolOptions {
   readonly hub: CaptureHub
   readonly alignHub: AlignHub
   readonly alignTimeoutMs: number
+  readonly modelHub: ModelHub
+  readonly modelTimeoutMs: number
   readonly tmScoreHub: TmScoreHub
   readonly tmScoreTimeoutMs: number
   readonly inspectHub: InspectHub
+  readonly sessionExportHub: SessionExportHub
+  readonly sessionImportHub: SessionImportHub
+  readonly sessionTimeoutMs: number
   /** Read a tab page scene; defaults to the projection's active tab. */
   readonly sceneOf: (session: Session, tab?: string) => MolSceneState | undefined
   readonly maxFileBytes: number
   readonly fetchTimeoutMs: number
+  /** Test seam for the BCIF summary counterpart; defaults to global fetch. */
+  readonly fetchImpl?: typeof fetch
   readonly captureTimeoutMs: number
   readonly captureWidth: number
   readonly captureHeight: number
@@ -68,7 +90,8 @@ const TAB_HELP = 'Tab page id returned by mol_open (its `/`-separated absolute p
 const SELECTOR_HELP =
   'A StructureSelector object. Examples: {"kind":"ligand"}, {"kind":"protein"}, '
   + '{"kind":"chain","chain":"A"}, {"kind":"residues","chain":"A","start":10,"end":25}, '
-  + '{"kind":"residue","chain":"A","index":42}, {"kind":"comp","compId":"ATP"}. '
+  + '{"kind":"residue","chain":"A","index":42}, {"kind":"comp","compId":"ATP"}, '
+  + '{"kind":"secondary-structure","value":"sheet"}. '
   + 'Add "structureId" to target one structure when several are loaded.'
 
 const STRUCTURE_ID_HELP =
@@ -195,6 +218,7 @@ export function registerTools(ctx: Context, options: MolToolOptions): void {
         maxBytes: options.maxFileBytes,
         timeoutMs: options.fetchTimeoutMs,
         signal: exec.signal,
+        ...(options.fetchImpl === undefined ? {} : { fetchImpl: options.fetchImpl }),
       })
       const file: ResolvedMoleculeFile = {
         absolutePath: targetPath,
@@ -203,36 +227,117 @@ export function registerTools(ctx: Context, options: MolToolOptions): void {
         bytes: download.bytes,
       }
       const tabPath = canonicalTabPath(targetPath)
+      const summaryOverride = await summarizeBcifCounterpart({
+        source,
+        maxBytes: options.maxFileBytes,
+        signal: exec.signal,
+        timeoutMs: options.fetchTimeoutMs,
+        ...(options.fetchImpl === undefined ? {} : { fetchImpl: options.fetchImpl }),
+      })
       return `Downloaded ${source.description} from ${download.url}\n`
         + `saved: ${tabPath} (${download.bytes.byteLength} bytes)\n\n`
-        + describeFile(file)
+        + describeFile(file, summaryOverride)
         + `\n\nUse mol_open with path "${tabPath}" to display it.`
     },
   }))
 
   ctx.tools.register(defineTool({
     name: 'mol_open',
-    description: 'Open a molecular structure in a new or existing tab page (keyed by its canonical `/`-separated absolute path) and make it the active tab. '
-      + 'The page opens automatically and the result includes the tab page id. Optionally set the representation/color and highlight a selection.',
+    description: 'Open a molecular structure or a native Mol* .molx session in a new or existing tab page '
+      + '(keyed by its canonical `/`-separated absolute path) and make it the active tab. '
+      + 'A .molx open always creates/uses its own session tab and restores the bundled structures, '
+      + 'representations, colours, camera, measurements, labels, and selections. '
+      + 'For a multi-model structure, pass model (zero-based; default 0) to choose the initial model. '
+      + 'The page opens automatically and the result includes the tab page id.',
     parameters: {
-      path: { type: 'string', required: true, description: 'Structure file path, absolute or relative to the session working directory.' },
-      type: { type: 'string', enum: REPRESENTATION_TYPES, description: 'Representation type. Defaults to cartoon.' },
-      color: { type: 'string', enum: COLOR_THEMES, description: 'Color theme. Defaults to chain-id.' },
+      path: { type: 'string', required: true, description: 'Structure or .molx session path, absolute or relative to the session working directory.' },
+      model: { type: 'number', description: 'Zero-based model index to display for a multi-model structure. Defaults to 0.' },
+      type: { type: 'string', enum: REPRESENTATION_TYPES, description: 'Optional representation type; `licorice` means bond-only sticks, `ball-and-stick` shows spheres plus sticks. Defaults to the adapter preset for a structure and leaves the session style alone for .molx.' },
+      color: { type: 'string', enum: COLOR_THEMES, description: 'Optional color theme; defaults to chain-id for a structure and leaves the session style alone for .molx.' },
       colorParams: { type: 'json', description: 'Optional color theme params. For a uniform color pass {"value": "red"}, {"value": "#ff0000"}, or {"value": 16711680}.' },
       select: { type: 'json', description: `Optional selection to highlight after loading. ${SELECTOR_HELP}` },
       focus: { type: 'boolean', description: 'Focus the camera on the selection (or the whole structure when no selection is given).' },
     },
     isConcurrencySafe: () => false,
     output: {
-      schema: { type: 'string' },
-      render: (_args, text) => [{ type: 'text', text }],
+      schema: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          text: { type: 'string', required: true },
+          session: { type: 'json' },
+        },
+      },
+      render: (_args, value) => [{ type: 'text', text: value.text }],
+      presentationMeta: (_args, value) => (value.session === undefined
+        ? {}
+        : { mol4agentImport: value.session }) as never,
     },
     async execute(args, exec) {
       const agent = requireAgent(exec)
-      const file = await resolveMoleculeFile(ctx, agent, args.path, options.maxFileBytes, exec.signal)
       if (args.select !== undefined) assertSelector(args.select)
       if (args.colorParams !== undefined) assertColorParams(args.colorParams)
-      return `${describeFile(file)}\n\n<viewer>Opened in the sidebar preview. Tab page: ${escapeAttribute(canonicalTabPath(file.absolutePath))}. Primary structure id: structure. Pass the tab path as tab to operate this page after opening another.</viewer>`
+      if (isMolxFile(args.path)) {
+        const cwd = await ctx.workingDirectory.ensure(agent, exec.signal)
+        let sourcePath: string
+        try {
+          sourcePath = resolveSessionImportPath(cwd, args.path)
+        } catch (reason) {
+          throw new ToolArgsError([reason instanceof Error ? reason.message : String(reason)])
+        }
+        let info
+        try {
+          info = await inspectSessionFile(sourcePath, options.maxFileBytes)
+        } catch (reason) {
+          throw new ToolArgsError([reason instanceof Error ? reason.message : String(reason)])
+        }
+        const answer = await options.sessionImportHub.wait(
+          agent.id,
+          String(exec.callId),
+          options.sessionTimeoutMs,
+          exec.signal,
+        )
+        if (!answer.ok) throw new ToolArgsError([answer.message])
+        const tab = canonicalTabPath(info.absolutePath)
+        const structures = answer.structures.map(structure => ({
+          id: structure.id,
+          path: structure.path,
+          label: structure.label,
+          format: structure.format,
+        }))
+        const list = structures.length === 0
+          ? 'the session contains no molecular structures'
+          : structures.map(structure => `- ${structure.id}: ${structure.label} (${structure.format})`).join('\n')
+        return {
+          text: `Opened Mol* session ${tab} (${answer.size > 0 ? answer.size : info.size} bytes, Mol* ${answer.version}).\n`
+            + `${structures.length} structure${structures.length === 1 ? '' : 's'} restored:\n${list}\n`
+            + 'Pass the tab path as tab to operate this page after opening another.',
+          session: {
+            tab,
+            sourcePath,
+            version: answer.version,
+            size: answer.size > 0 ? answer.size : info.size,
+            structures,
+          },
+        }
+      }
+      const file = await resolveMoleculeFile(ctx, agent, args.path, options.maxFileBytes, exec.signal)
+      const model = args.model ?? 0
+      let modelCount = 1
+      try {
+        modelCount = summarizeStructure({ data: file.bytes, format: file.format, label: file.label }).modelCount
+      } catch {
+        // BCIF has no adapter-side summary; the viewer will validate it.
+      }
+      if (!Number.isInteger(model) || model < 0 || model >= modelCount) {
+        throw new ToolArgsError([
+          `model index ${model} is out of range`,
+          `${file.label} has ${modelCount} model${modelCount === 1 ? '' : 's'} (0-${modelCount - 1})`,
+        ])
+      }
+      return {
+        text: `${describeFile(file)}\n\nModel index ${model} selected (zero-based).\n\n<viewer>Opened in the sidebar preview. Tab page: ${escapeAttribute(canonicalTabPath(file.absolutePath))}. Primary structure id: structure. Pass the tab path as tab to operate this page after opening another.</viewer>`,
+      }
     },
   }))
 
@@ -244,7 +349,7 @@ export function registerTools(ctx: Context, options: MolToolOptions): void {
       tab: { type: 'string', description: TAB_HELP },
       path: { type: 'string', required: true, description: 'Structure file path, absolute or relative to the session working directory.' },
       id: { type: 'string', description: `Optional structure id. ${STRUCTURE_ID_HELP} Defaults to the next "structure-N".` },
-      type: { type: 'string', enum: REPRESENTATION_TYPES, description: 'Optional initial representation for this structure; defaults to the standard cartoon preset.' },
+      type: { type: 'string', enum: REPRESENTATION_TYPES, description: 'Optional initial representation for this structure; `licorice` means bond-only sticks. Defaults to the standard cartoon preset.' },
       color: { type: 'string', enum: COLOR_THEMES, description: 'Optional color theme for this structure.' },
       colorParams: { type: 'json', description: 'Optional color theme params; colorParams.value applies to uniform.' },
       focus: { type: 'boolean', description: 'Focus the camera on the newly added structure.' },
@@ -412,12 +517,125 @@ export function registerTools(ctx: Context, options: MolToolOptions): void {
   }))
 
   ctx.tools.register(defineTool({
+    name: 'mol_export_session',
+    description: 'Save the active viewer tab page as a native Mol* .molx session file. '
+      + 'The session includes the loaded structure data (also local files), multiple structures, '
+      + 'representations, colours, visibility, camera, measurements, labels, and selections. '
+      + 'Use it to preserve or hand off an interactive scene; reopen the `.molx` with mol_open '
+      + 'or the official Mol* Open/Session controls.',
+    parameters: {
+      tab: { type: 'string', description: TAB_HELP },
+      path: {
+        type: 'string',
+        description: 'Destination .molx path, absolute or relative to the session working directory. '
+          + 'Defaults to .mol4agent/sessions/session-<timestamp>.molx. A directory or a path without '
+          + 'a suffix gets .molx appended.',
+      },
+    },
+    isConcurrencySafe: () => false,
+    output: {
+      schema: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          path: { type: 'string', required: true },
+          size: { type: 'number', required: true },
+        },
+      },
+      render: (_args, value) => [{
+        type: 'text',
+        text: `Saved the ${value.size}-byte Mol* session to ${value.path}.`,
+      }],
+    },
+    async execute(args, exec) {
+      const agent = requireAgent(exec)
+      const scene = requireScene(options, agent, args.tab, 'exporting a session')
+      const cwd = await ctx.workingDirectory.ensure(agent, exec.signal)
+      let targetPath: string
+      try {
+        targetPath = resolveSessionExportPath(cwd, args.path)
+      } catch (reason) {
+        if (reason instanceof SessionPathError) throw new ToolArgsError([reason.message])
+        throw reason
+      }
+      const delivery = await options.sessionExportHub.wait(
+        agent.id,
+        String(exec.callId),
+        options.sessionTimeoutMs,
+        exec.signal,
+      )
+      if (!delivery.ok) throw new ToolArgsError([delivery.message])
+      const bytes = delivery.bytes
+      if (bytes.byteLength > options.maxFileBytes) {
+        throw new ToolArgsError([
+          `the session is too large to save (${bytes.byteLength} bytes; limit ${options.maxFileBytes})`,
+          'close the tab and export a smaller scene, or raise the adapter limit',
+        ])
+      }
+      try {
+        await mkdir(dirname(targetPath), { recursive: true })
+        const safeCallId = String(exec.callId).replace(/[^A-Za-z0-9_-]/gu, '')
+        const temporary = `${targetPath}.${safeCallId || 'export'}.tmp`
+        await writeFile(temporary, bytes, { signal: exec.signal })
+        await rename(temporary, targetPath)
+      } catch (reason) {
+        throw new ToolArgsError([
+          `could not write ${targetPath}: ${reason instanceof Error ? reason.message : String(reason)}`,
+        ])
+      }
+      return { path: targetPath, size: bytes.byteLength }
+    },
+  }))
+
+  ctx.tools.register(defineTool({
+    name: 'mol_model',
+    description: 'Switch the displayed model/frame of one loaded multi-model structure. '
+      + 'Model indexes are zero-based; switching keeps the representation, colours, camera, measurements, '
+      + 'secondary structure, and the rest of the tab intact. '
+      + 'Use mol_inspect after switching to read the current model coordinates and styles.',
+    parameters: {
+      tab: { type: 'string', description: TAB_HELP },
+      structureId: { type: 'string', description: `Structure id whose model changes. Defaults to "structure". ${STRUCTURE_ID_HELP}` },
+      model: { type: 'number', required: true, description: 'Zero-based model/frame index, e.g. 0 for the first model or 9 for the tenth.' },
+    },
+    isConcurrencySafe: () => false,
+    output: {
+      schema: { type: 'string' },
+      render: (_args, text) => [{ type: 'text', text }],
+    },
+    async execute(args, exec) {
+      const agent = requireAgent(exec)
+      const scene = requireScene(options, agent, args.tab, 'switching models')
+      const structureId = args.structureId ?? 'structure'
+      if (!activeStructuresOf(scene).some(structure => structure.id === structureId)) {
+        throw new ToolArgsError([`no loaded structure with id "${structureId}"`, 'use mol_list_structures to see ids'])
+      }
+      if (!Number.isInteger(args.model) || args.model < 0) {
+        throw new ToolArgsError(['model must be a non-negative integer'])
+      }
+      let delivery
+      try {
+        delivery = await options.modelHub.wait(agent.id, String(exec.callId), options.modelTimeoutMs, exec.signal)
+      } catch (reason) {
+        // A timeout or cancellation is an environment/rendezvous failure, not a
+        // bad argument: keep it out of ToolArgsError so callers do not retry
+        // with different arguments.
+        throw reason instanceof Error ? reason : new Error(String(reason))
+      }
+      if (!delivery.ok) throw new Error(delivery.error)
+      return `Switched ${structureId} to model index ${delivery.model} `
+        + `(${delivery.model + 1} / ${delivery.modelCount}, zero-based index ${delivery.model}). `
+        + 'Use mol_inspect to read the current coordinates and styles.'
+    },
+  }))
+
+  ctx.tools.register(defineTool({
     name: 'mol_style',
     description: 'Change the representation or color theme of a molecular viewer tab page. '
       + 'Replaces the current representations by default; pass replace:false to overlay a new style on top. target narrows which part the new representation covers.',
     parameters: {
       tab: { type: 'string', description: TAB_HELP },
-      type: { type: 'string', enum: REPRESENTATION_TYPES, description: 'Representation type, e.g. cartoon or ball-and-stick.' },
+      type: { type: 'string', enum: REPRESENTATION_TYPES, description: 'Representation type. `licorice` means bond-only sticks; `ball-and-stick` shows spheres plus sticks.' },
       color: { type: 'string', enum: COLOR_THEMES, description: 'Color theme, e.g. chain-id, element-symbol, residue-name.' },
       target: { type: 'json', description: `Optional selection the new representation covers; it does not imply replace or overlay. ${SELECTOR_HELP}` },
       replace: { type: 'boolean', description: 'Defaults to true: clear the current representations before drawing. Pass false to keep them and overlay the new style.' },
@@ -491,6 +709,7 @@ export function registerTools(ctx: Context, options: MolToolOptions): void {
   ctx.tools.register(defineTool({
     name: 'mol_measure',
     description: 'Add a distance, angle, or dihedral measurement between exactly 2/3/4 selections in a tab page. '
+      + 'Returns a numeric value computed from live residue centres when available. '
       + 'Use chain/residue/residues/comp/schema selectors, not semantic categories or raw coordinates.',
     parameters: {
       tab: { type: 'string', description: TAB_HELP },
@@ -515,17 +734,44 @@ export function registerTools(ctx: Context, options: MolToolOptions): void {
         throw new ToolArgsError([`${args.kind} needs exactly ${needed} targets, received ${args.targets.length}`])
       }
       for (const target of args.targets) assertMeasurementSelector(target)
-      return `Added a ${args.kind} measurement to ${scene.label}.`
+      const callId = String(exec.callId)
+      let numeric = ''
+      try {
+        const answers = await Promise.all(args.targets.map((_target, index) =>
+          options.inspectHub.wait(
+            agent.id,
+            `${callId}:measure:${index}`,
+            options.inspectTimeoutMs,
+            exec.signal,
+          )))
+        const centers: Point[] = []
+        for (const answer of answers) {
+          if (!answer.ok) throw new Error(answer.message)
+          const center = centerOf(answer.result)
+          if (center === undefined) throw new Error('the target had no residue centre')
+          centers.push(center)
+        }
+        const value = measurementValue(args.kind, centers)
+        if (value !== undefined && Number.isFinite(value)) {
+          numeric = `: ${value.toFixed(2)} ${measurementUnit(args.kind)} (residue centres)`
+        }
+      } catch {
+        // The measurement is already in the scene; a missing numeric probe is
+        // optional and must not turn a successful command into an error.
+      }
+      return `Added a ${args.kind} measurement${numeric} to ${scene.label}.`
     },
   }))
 
   ctx.tools.register(defineTool({
     name: 'mol_inspect',
     description: 'Read what the molecular viewer currently shows: residue/atom identity, coordinates, '
-      + 'per-component counts (waters, ligands, amino-acid types), and how the target is drawn '
-      + '(representation type, colour theme, size theme, resolved colour). '
-      + 'Answers come from the live Mol* page, so they include changes a human made by clicking or '
-      + 'through the Mol* panel. Use it instead of parsing the structure file. Read-only: it changes nothing.',
+      + 'per-component counts (waters, ligands, amino-acid types), the current zero-based model '
+      + 'index and trajectory frame count, Mol* secondary structure (helix/sheet/turn/bend/none) '
+      + 'from the loaded structure, and how the target is drawn (representation type, colour theme, '
+      + 'size theme, resolved colour). Answers come from the live Mol* page, so they include changes '
+      + 'a human made by clicking or through the Mol* panel. Use it instead of parsing the structure '
+      + 'file or recomputing secondary structure. Read-only: it changes nothing.',
     parameters: {
       tab: { type: 'string', description: TAB_HELP },
       target: {
@@ -643,6 +889,9 @@ async function assertChain(
   signal: AbortSignal,
 ): Promise<void> {
   if (chain === undefined) return
+  // An imported session's structures only exist in the restored Mol* state;
+  // there is no structure file to read chains from, so let Mol* validate.
+  if (isMolxFile(structure.path)) return
   const file = await resolveMoleculeFile(ctx, agent, structure.path, maxFileBytes, signal)
   let chains: readonly string[] = []
   try {
@@ -796,14 +1045,15 @@ function describeSelector(value: unknown): string {
   }
 }
 
-function describeFile(file: ResolvedMoleculeFile): string {
+function describeFile(file: ResolvedMoleculeFile, summaryOverride?: StructureSummary): string {
   const head = `<structure path="${escapeAttribute(canonicalTabPath(file.absolutePath))}" format="${file.format}" bytes="${file.bytes.byteLength}">`
   let summary: StructureSummary
   try {
-    summary = summarizeStructure({ data: file.bytes, format: file.format, label: file.label })
+    summary = summaryOverride ?? summarizeStructure({ data: file.bytes, format: file.format, label: file.label })
   } catch {
     return `${head}\n(summary unavailable for this format; the viewer can still render it)\n</structure>`
   }
+  summary = classifySummaryForDisplay(file.format, summary)
   const chains = summary.chains.length === 0
     ? '(none)'
     : summary.chains

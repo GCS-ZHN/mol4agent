@@ -16,11 +16,12 @@ import type {} from '@deepseek-ai/dsh-client-locale/client'
 import type {} from '@deepseek-ai/dsh-client-ui-theme/client'
 import type {} from '@deepseek-ai/dsh-api-remotes/client'
 import { BINARY_EXTENSIONS, PREVIEW_EXTENSIONS } from '../formats.ts'
-import type { MolInspectAnswer, MolTmScoreAnswer } from '../state.ts'
+import type { MolInspectAnswer, MolSessionExportAnswer, MolSessionImportAnswer, MolTmScoreAnswer } from '../state.ts'
 import { encodeBase64 } from './base64.ts'
 import { MolBridge } from './bridge.tsx'
 import { MolBody } from './document.tsx'
 import { encodeInspectAnswer } from './inspect.ts'
+import { encodeSessionImportAnswer } from './session.ts'
 import { DICTIONARIES, NS, type MolTranslate } from './locale.ts'
 import { disposeCachedViewers } from './viewer-cache.ts'
 
@@ -97,6 +98,17 @@ export function apply(ctx: Context): void {
         )
         if (!result.ok) throw new Error(`${result.error.code}: ${result.error.message}`)
       },
+
+      deliverModelResult: async (callId: string, payload: unknown): Promise<void> => {
+        const encoded = encodeURIComponent(JSON.stringify(payload))
+        const result = await ctx.remote.commands.execute(
+          sessionId,
+          `/mol4agent_model_result ${callId} ${encoded}`,
+          [],
+          new AbortController().signal,
+        )
+        if (!result.ok) throw new Error(`${result.error.code}: ${result.error.message}`)
+      },
       deliverTmScore: async (callId: string, answer: MolTmScoreAnswer): Promise<void> => {
         const encoded = encodeURIComponent(JSON.stringify(answer))
         const result = await ctx.remote.commands.execute(
@@ -112,6 +124,36 @@ export function apply(ctx: Context): void {
         const result = await ctx.remote.commands.execute(
           sessionId,
           `/mol4agent_inspect ${callId} ${encoded}`,
+          [],
+          new AbortController().signal,
+        )
+        if (!result.ok) throw new Error(`${result.error.code}: ${result.error.message}`)
+      },
+      deliverSessionExport: async (callId: string, answer: MolSessionExportAnswer): Promise<void> => {
+        if (!answer.ok) {
+          const encoded = encodeURIComponent(JSON.stringify(answer))
+          const result = await ctx.remote.commands.execute(
+            sessionId,
+            `/mol4agent_export_session_fail ${callId} ${encoded}`,
+            [],
+            new AbortController().signal,
+          )
+          if (!result.ok) throw new Error(`${result.error.code}: ${result.error.message}`)
+          return
+        }
+        const result = await ctx.remote.commands.execute(
+          sessionId,
+          `/mol4agent_export_session ${callId} ${answer.data}`,
+          [],
+          new AbortController().signal,
+        )
+        if (!result.ok) throw new Error(`${result.error.code}: ${result.error.message}`)
+      },
+      deliverSessionImport: async (callId: string, answer: MolSessionImportAnswer): Promise<void> => {
+        const encoded = encodeSessionImportAnswer(answer)
+        const result = await ctx.remote.commands.execute(
+          sessionId,
+          `/mol4agent_import_session ${callId} ${encoded}`,
           [],
           new AbortController().signal,
         )

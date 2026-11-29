@@ -16,6 +16,7 @@ import type {
   InspectStyle,
   InspectResult,
 } from '@gcszhn/mol4agent-core/protocol'
+import { INSPECT_SECONDARY_STRUCTURES } from '@gcszhn/mol4agent-core/protocol'
 
 /** One line per aggregate component id. */
 function countLine(compId: string, kind: string, residues: number, atoms: number): string {
@@ -82,7 +83,8 @@ function atomLine(residue: InspectResidue, index: number): string {
 }
 
 function residueLine(residue: InspectResidue): string {
-  return `- ${residue.chain}${residue.seqId} ${residue.compId} (${residue.kind}): `
+  return `- ${residue.chain}${residue.seqId} ${residue.compId} (${residue.kind}`
+    + `${residue.secondaryStructure === undefined ? '' : `, ${residue.secondaryStructure}`}): `
     + `${residue.atoms} atom${residue.atoms === 1 ? '' : 's'}, center ${position(residue.x, residue.y, residue.z)}`
 }
 
@@ -99,6 +101,21 @@ export function formatInspectResult(result: InspectResult): string {
     `atoms: ${result.atoms}, residues: ${result.residues}, `
     + `chains: ${result.chains}, models: ${result.models}`,
   )
+  if (result.model !== undefined && result.modelCount !== undefined) {
+    lines.push(
+      `model: ${result.model} / ${result.modelCount} `
+      + `(zero-based index ${result.model}; ${result.model + 1} / ${result.modelCount})`,
+    )
+  }
+  if (result.secondaryStructureCounts !== undefined) {
+    const counts = INSPECT_SECONDARY_STRUCTURES
+      .map(kind => {
+        const count = result.secondaryStructureCounts?.[kind] ?? 0
+        return count > 0 ? `${kind} ${count}` : ''
+      })
+      .filter(Boolean)
+    if (counts.length > 0) lines.push(`secondary structure: ${counts.join(', ')}`)
+  }
   if (result.selection !== undefined) lines.push(selectionLine('selection', result.selection))
   if (result.focus !== undefined) lines.push(selectionLine('focus', result.focus))
 

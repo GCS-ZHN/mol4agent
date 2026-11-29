@@ -5,22 +5,27 @@
 DeepSeek Harness (DSH) adapter for mol4agent: a right-sidebar molecular document
 preview that an agent can operate.
 
-- **Structure**: `.pdb`, `.ent`, `.pdbqt`, `.pqr`, `.cif`, `.mmcif`,
-  `.mcif`, `.bcif`, `.mol`, `.sdf`, `.sd`, `.mol2`, `.xyz`, `.gro` open in
-  Mol*'s official UI instead of plain text. Every claimed suffix also accepts a
-  `.gz` variant (for example `.pdb.gz`, `.cif.gz`, `.sdf.gz`); the adapter
-  decodes it before handing bytes to core. The previewer's **Open with** menu
-  still offers code/plain text (`bcif` has no plain-text fallback because its
-  bytes are binary).
+- **Structure and session**: `.pdb`, `.ent`, `.pdbqt`, `.pqr`, `.cif`,
+  `.mmcif`, `.mcif`, `.bcif`, `.mol`, `.sdf`, `.sd`, `.mol2`, `.xyz`, `.gro`,
+  and native Mol* `.molx` sessions open in Mol*'s official UI instead of plain
+  text. Structure suffixes also accept a `.gz` variant (for example `.pdb.gz`,
+  `.cif.gz`, `.sdf.gz`); the adapter decodes it before handing bytes to core.
+  `.molx` is a session archive and is opened as-is. The previewer's **Open
+  with** menu still offers code/plain text (`bcif` has no plain-text fallback
+  because its bytes are binary).
+- **Native Mol* sessions**: `mol_export_session` writes a portable `.molx`;
+  `mol_open` on that `.molx` path always gets its own tab and restores the
+  bundled structures, styles, camera, measurements, labels, and selections.
+  The file tree opens `.molx` files in the same structure previewer.
 - **Agent tools**: `mol_info`, `mol_inspect`, `mol_interface`, `mol_fetch`,
-  `mol_open`, `mol_add_structure`, `mol_align`, `mol_tmscore`,
+  `mol_open`, `mol_model`, `mol_add_structure`, `mol_align`, `mol_tmscore`,
   `mol_remove_structure`, `mol_list_structures`, `mol_style`, `mol_select`,
-  `mol_focus`, `mol_measure`, `mol_capture`.
+  `mol_focus`, `mol_measure`, `mol_capture`, `mol_export_session`.
 - **Multi-structure scenes**: one tab page can hold several structures with
   stable ids; `mol_align` superposes one onto another, `mol_tmscore` compares
   two selections read-only, and selectors accept `structureId` to disambiguate
   equal chain ids.
-- **Live-state inspection**: `mol_inspect` reads what the viewer currently shows
+- **Live-state inspection**: `mol_inspect` reads what the viewer currently shows, including the current zero-based model index and frame count
   (residues, atoms, coordinates, per-component counts, representations and
   resolved colours) straight from the running Mol* page, including changes a
   human made by clicking or through the Mol* panel. Read-only; it never parses
@@ -81,20 +86,30 @@ away.
 | Tool | Parameters | Behavior |
 |---|---|---|
 | `mol_info` | `path` | Summarize chains, residues, atoms, ligands. Does not open a viewer or change the scene. |
-| `mol_inspect` | `tab?`, `target?`, `detail?`, `limit?` | Read the live viewer: totals, per-component counts, residue rows, or per-atom rows with coordinates, plus the representations/colours drawing the target. `target` accepts any selector or `{"kind":"selection"}` / `{"kind":"focus"}`; `styles` lists, per representation drawing the target, `type`, `color` theme, `size` theme, and both `baseColor` (theme colour) and `visibleColor` (after overpaint and the selection marker) with the `overlays` responsible; `appearance` repeats that pair for the target as a whole. `{kind:"selection"}` reports every selection entry with its own residue/atom totals. `detail` is `summary` (default, includes per-component counts), `residues`, or `atoms`; `limit` caps residue rows (default 200) without truncating totals or counts. Blocks until the page answers, like `mol_capture`. |
+| `mol_inspect` | `tab?`, `target?`, `detail?`, `limit?` | Read the live viewer: totals, per-component counts, residue rows, or per-atom rows with coordinates, plus the representations/colours drawing the target. `target` accepts any selector or `{"kind":"selection"}` / `{"kind":"focus"}`; `styles` lists, per representation drawing the target, `type`, `color` theme, `size` theme, and both `baseColor` (theme colour) and `visibleColor` (after overpaint and the selection marker) with the `overlays` responsible; `appearance` repeats that pair for the target as a whole. `{kind:"selection"}` reports every selection entry with its own residue/atom totals. `detail` is `summary` (default, includes per-component counts), `residues`, or `atoms`; `limit` caps residue rows (default 200) without truncating totals or counts. For a single trajectory it also returns `model` (zero-based) and `modelCount`; polymer residue rows and `secondaryStructureCounts` report Mol* `helix`/`sheet`/`turn`/`bend`/`none` from the loaded structure. Blocks until the page answers, like `mol_capture`. |
 | `mol_interface` | `path`, `chainsA`, `chainsB`, `cutoff?` | Find interface residues between two chain groups (default 8 Å, 0 < cutoff ≤ 30) in PDB-like files. Returns ranges for `mol_style`/`mol_focus`. |
 | `mol_fetch` | `entry_id`, `target_path`, `source_db?` | Download a structure from an online database and save it at `target_path`. `source_db` defaults to `rcsb-pdb`; see [database sources](#database-sources). A directory target (or trailing slash) appends the source file name, and a suffix-less path gets the source suffix. Returns the saved path plus a summary. |
-| `mol_open` | `path`, `type?`, `color?`, `colorParams?`, `select?`, `focus?` | Create/update the tab page keyed by its canonical `/`-separated absolute path and make it active. Emits `represent` and optionally `select`/`focus`; the tab page id is that path. |
+| `mol_open` | `path`, `model?`, `type?`, `color?`, `colorParams?`, `select?`, `focus?` | Create/update the tab page keyed by its canonical `/`-separated absolute path and make it active. For a structure file it emits `represent` and optionally `select`/`focus`; `model` selects the initial zero-based model/frame (default 0). A `.molx` path always gets its own session tab keyed by the `.molx` path and is restored with Mol*'s native importer; its bundled style/camera/measurements are preserved. |
 | `mol_add_structure` | `tab?`, `path`, `id?`, `type?`, `color?`, `colorParams?`, `focus?` | Add another structure to the same tab scene without replacing existing ones. Default ids are `structure-2`, `structure-3`, ...; the result echoes the id. |
 | `mol_align` | `tab?`, `reference`, `target`, `method?`, `referenceChain?`, `targetChain?` | Superpose the target onto the reference with Mol* TM-align (default) or sequence-guided superposition. Optional chains restrict the trace used for alignment. |
 | `mol_tmscore` | `tab?`, `reference`, `target` | Read-only TM-align comparison of two selections; returns RMSD, both TM-scores, and aligned length without moving either structure. Selections are reduced to polymer trace atoms. |
 | `mol_remove_structure` | `tab?`, `structureId` | Append `remove-structure`; other structures stay. |
 | `mol_list_structures` | `tab?` | List the active structures in the tab with ids, labels, and formats. |
+| `mol_model` | `tab?`, `structureId?`, `model` | Switch one loaded structure to a zero-based model/frame. Representations, colours, camera, and the rest of the tab stay intact. Blocks until the browser reports `model`/`modelCount`. |
 | `mol_style` | `tab?`, `type?`, `color?`, `target?`, `replace?`, `colorParams?` | Append `represent` to the tab (`tab` defaults to active). `replace` defaults to `true`: clear the current representations, then draw the new one (a `structureId` target limits the clear to that structure). Pass `replace: false` to keep them and overlay. `target` only narrows the new representation's coverage; it does not imply replace or overlay. `colorParams.value` applies to `uniform` and accepts a CSS name (`"red"`), hex (`"#ff0000"`), or an integer (`16711680`); invalid colours are rejected and the result echoes the resolved hex. |
 | `mol_select` | `tab?`, `target`, `mode?`, `focus?` | Append `select`. `mode` is `select` or `highlight`. |
 | `mol_focus` | `tab?`, `target?` | Append `focus`; target omitted frames the whole structure. |
-| `mol_measure` | `tab?`, `kind`, `targets` | Append `measure`. 2 targets for distance, 3 for angle, 4 for dihedral. |
+| `mol_measure` | `tab?`, `kind`, `targets` | Append `measure`; 2 targets for distance, 3 for angle, 4 for dihedral. Also reports a numeric value from live residue centres when available. |
 | `mol_capture` | `tab?`, `width?`, `height?`, `transparent?` | Block until the target tab delivers a PNG (default 1024×768). Returns an image attachment when the routed model accepts images, plus `savedPath` when available. |
+| `mol_export_session` | `tab?`, `path?` | Serialize the target tab with Mol*'s native `.molx` serializer and write the file. The session bundles loaded structure data (including local files), structures, styles, camera, measurements, labels, and selections. Defaults to `.mol4agent/sessions/session-<timestamp>.molx`; a directory or suffix-less path gets `.molx`. |
+
+Representation aliases: `licorice` means bond-only sticks (ball-and-stick with
+the sphere visuals disabled); `ball-and-stick` draws spheres plus sticks.
+Mol* has no separate native `stick` type.
+
+`target: {"kind":"secondary-structure","value":"sheet"}` (or `"helix"`)
+selects Mol*'s beta/helix residues and can be used with `mol_style`,
+`mol_select`, `mol_focus`, and `mol_inspect`; no PDB re-read is involved.
 
 `path` is absolute or relative to the session working directory. `target_path`
 follows the same rule. Files are limited to 64 MiB.
@@ -208,11 +223,15 @@ range.
 | `mol_measure` | Append `{ op: 'measure', kind, targets }` |
 | `mol_add_structure` | Add a `structures[]` entry; optional targeted `represent`/`focus` commands |
 | `mol_align` | Append `{ op: 'align', reference, target, method?, referenceChain?, targetChain? }` |
+| `mol_model` | Append `{ op: 'model', structureId, model }` and add a pending model result |
+| `mol_open` model | Store the initial zero-based `model` on the tab scene; the client loads it directly |
 | `mol_remove_structure` | Append `{ op: 'remove-structure', structureId }` |
 | `mol_list_structures` | None; lists projection structures only |
 | `mol_capture` | Add a pending capture entry; no viewer command |
 | `mol_tmscore` | Add a pending TM-score request; no viewer command |
 | `mol_inspect` | Add a pending inspection entry; no viewer command |
+| `mol_export_session` | Add a pending export entry; the page serializes and the Host writes `.molx` |
+| `mol_open` `.molx` | Create a tab keyed by the `.molx` path and add a pending import; the result fills the tab's structures/session state |
 | `mol_interface` | None; returns computed ranges only |
 | `mol_fetch` | None; downloads a file only |
 | `mol_info` | None |
@@ -227,7 +246,7 @@ interface MolSessionState {
   revision: number
   cwd?: string
   tabs: Record<string, {
-    sceneKey: string   // `${canonicalPath}#${callId}`
+    sceneKey: string   // `${canonicalPath}#${callId}` or `#import:${callId}`
     path: string       // canonical `/`-separated absolute path
     format: MolFormat
     label: string
@@ -238,6 +257,7 @@ interface MolSessionState {
       label: string
     }[]
     commands: MolCommand[]
+    sessionImport?: { path: string; callId: string }  // `.molx` tab restored from this session
   }>
   active: string | null   // canonical `/`-separated absolute path
   pending: Record<string, {
@@ -254,11 +274,16 @@ interface MolSessionState {
     detail?: InspectDetail
     limit?: number
   }>
+  pendingImports: Record<string, { callId: string; path: string; sourcePath: string }>
+  pendingSessionOpens: Record<string, { callId: string; path: string; existed: boolean }>
 }
 ```
 
 - `mol_open` adds/replaces `tabs[path]` and sets `active`; each tab page has
-  its own `sceneKey`, structure list, and command list. `mol_style`/`mol_select`/
+  its own `sceneKey`, structure list, and command list. A `.molx` path creates a
+  tab keyed by the session path, adds a pending import, and is filled from the
+  restored structures in the tool result; a failed restore removes that tab (or
+  restores the previous scene). `mol_style`/`mol_select`/
   `mol_focus`/`mol_measure`/`mol_align`/`mol_remove_structure` fold into the
   `tab` argument (or active tab) and bump `revision`; `mol_add_structure`
   appends to `structures` and optionally appends targeted commands.
@@ -454,10 +479,10 @@ dsh plugin --profile desktop add link:"$PWD/packages/deepseek-harness"
 (the DSH Plugin manager does this when installing/enabling a bundle), then
 restart DSH.
 
-npm form (0.4.1, published):
+npm form (0.5.0, published):
 
 ```sh
-dsh plugin --profile desktop add @gcszhn/mol4agent-deepseekharness@0.4.1
+dsh plugin --profile desktop add @gcszhn/mol4agent-deepseekharness@0.5.0
 ```
 
 The current Desktop `desktop` profile is installed via `plugin_manager` and
@@ -480,6 +505,11 @@ enabled as `@gcszhn/mol4agent-deepseekharness`.
 - `mol_capture` requires the structure preview to be open and times out after
   20 s. A timeout produces no command row; a successful delivery leaves one
   internal `mol4agent_capture` command row.
+- `mol_export_session` needs the source tab page open and mounted (the same
+  requirement as `mol_capture`) and times out after 45 s. Opening a `.molx`
+  with `mol_open` also needs its page to mount, because the browser performs
+  the restore. `.molx` files are capped at 64 MiB. The official Mol* viewport
+  panel also offers **Save Session** / **Open** for human download/upload.
 - `mol_inspect` also requires the preview to be open (20 s timeout). It reports
   what the page has loaded, so it cannot answer for a path that is no longer
   open; use `mol_info` for file-only facts. Coarse (sphere/gaussian or

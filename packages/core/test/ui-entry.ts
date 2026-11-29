@@ -102,6 +102,17 @@ async function run(): Promise<void> {
   const afterRemove = viewer.listStructures()
   const afterRemoveDiagnostics = viewer.diagnostics()
 
+  // A `.molx` carries one snapshot entry, which would otherwise show Mol*'s
+  // top-left snapshot selector with a raw timestamp. Single-snapshot sessions
+  // must hide it; the class is what the core CSS keys on.
+  const session = await viewer.exportSession()
+  await viewer.importSession(session)
+  await new Promise(resolve => { setTimeout(resolve, 300) })
+  const snapshotControl = document.querySelector<HTMLElement>('.msp-state-snapshot-viewport-controls')
+  const singleSnapshotClass = host.querySelector('.mol4agent-single-snapshot') !== null
+  const snapshotHidden = snapshotControl === null
+    || getComputedStyle(snapshotControl).display === 'none'
+
   await fetch('/result', {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
@@ -127,6 +138,8 @@ async function run(): Promise<void> {
       removed,
       afterRemove,
       afterRemoveDiagnostics,
+      singleSnapshotClass,
+      snapshotHidden,
       png: base64(png),
     }),
   })

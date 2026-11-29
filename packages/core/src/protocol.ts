@@ -31,7 +31,12 @@ export const PRESETS = ['default', 'auto', 'illustrative', 'atomic-detail', 'pol
 
 export type PresetName = (typeof PRESETS)[number]
 
-/** Representation types known to be useful for agent-driven views. */
+/**
+ * Representation types exposed to agents.
+ *
+ * `licorice` is a mol4agent alias, not a Mol* provider: it is rendered as a
+ * bond-only ball-and-stick representation.
+ */
 export const REPRESENTATION_TYPES = [
   'cartoon',
   'ball-and-stick',
@@ -94,6 +99,7 @@ export interface StructureData {
 
 /** A style applied to one structure or one selection inside it. */
 export interface StyleSpec {
+  /** Representation type; `licorice` means bond-only sticks (mol4agent alias). */
   readonly type?: RepresentationType
   readonly color?: ColorTheme
   readonly colorParams?: { readonly value?: string | number }
@@ -126,6 +132,10 @@ export type StructureSelectorScope = {
   readonly structureId?: string
 }
 
+/** Coarse secondary-structure filters exposed by the selector API. */
+export const SECONDARY_STRUCTURE_FILTERS = ['helix', 'sheet'] as const
+export type SecondaryStructureFilter = (typeof SECONDARY_STRUCTURE_FILTERS)[number]
+
 type StructureSelectorBody =
   | { readonly kind: 'all' }
   | { readonly kind: 'polymer' }
@@ -138,6 +148,7 @@ type StructureSelectorBody =
   | { readonly kind: 'residue'; readonly chain?: string; readonly index: number; readonly auth?: boolean }
   | { readonly kind: 'residues'; readonly chain?: string; readonly start: number; readonly end: number; readonly auth?: boolean }
   | { readonly kind: 'comp'; readonly compId: string }
+  | { readonly kind: 'secondary-structure'; readonly value: SecondaryStructureFilter }
   | { readonly kind: 'schema'; readonly schema: ElementSchema }
 
 /**
@@ -195,6 +206,10 @@ export interface InspectRequest {
 /** Coarse classification shared with {@link ChainSummary}. */
 export type InspectKind = 'polymer' | 'ligand' | 'water' | 'ion' | 'other'
 
+/** Coarse secondary-structure class, when Mol* has one for the residue. */
+export const INSPECT_SECONDARY_STRUCTURES = ['helix', 'sheet', 'turn', 'bend', 'none', 'other'] as const
+export type InspectSecondaryStructure = (typeof INSPECT_SECONDARY_STRUCTURES)[number]
+
 export interface InspectVector {
   readonly x: number
   readonly y: number
@@ -217,6 +232,8 @@ export interface InspectResidue extends InspectVector {
   readonly labelSeqId: number
   readonly compId: string
   readonly kind: InspectKind
+  /** Coarse Mol* secondary structure for polymer residues. */
+  readonly secondaryStructure?: InspectSecondaryStructure
   readonly atoms: number
   /** Present when the request asked for `atoms` detail. */
   readonly atomRows?: readonly InspectAtom[]
@@ -314,6 +331,12 @@ export interface InspectResult {
   readonly residues: number
   readonly chains: number
   readonly models: number
+  /** Current zero-based model index, when the target is one trajectory. */
+  readonly model?: number
+  /** Trajectory frame count, when the target is one trajectory. */
+  readonly modelCount?: number
+  /** Polymer residue counts by coarse secondary-structure class. */
+  readonly secondaryStructureCounts?: Readonly<Partial<Record<InspectSecondaryStructure, number>>>
   /** Per component id totals, always complete regardless of the row budget. */
   readonly counts: readonly InspectCount[]
   /** Residue rows; present for `residues` and `atoms` detail. */
@@ -391,6 +414,12 @@ export type MolCommand =
     /** Restrict the target alignment to one chain (auth_asym_id). */
     readonly targetChain?: string
   }
+  | {
+    readonly op: 'model'
+    readonly structureId: string
+    /** Zero-based trajectory/model index. */
+    readonly model: number
+  }
 
 export type Mol4AgentErrorCode =
   | 'INVALID_COMMAND'
@@ -408,6 +437,8 @@ export type Mol4AgentErrorCode =
   | 'DUPLICATE_STRUCTURE_ID'
   | 'ALIGN_FAILED'
   | 'TM_SCORE_FAILED'
+  | 'SESSION_EXPORT_FAILED'
+  | 'SESSION_IMPORT_FAILED'
 
 /** Structured failure. Tools turn this into model-facing text instead of a stack trace. */
 export class Mol4AgentError extends Error {
@@ -463,6 +494,17 @@ export interface LoadedStructure {
   readonly label?: string
   readonly format: MolFormat
   readonly summary: StructureSummary
+}
+
+/** What one native Mol* `.molx` import restored into the viewer. */
+export interface SessionImportResult {
+  readonly format: 'molx'
+  /** Mol* plugin version that produced the session, from its state snapshot. */
+  readonly version: string
+  /** Bytes accepted for import (the `.molx` payload). */
+  readonly size: number
+  /** Structures restored, in Mol* hierarchy order. */
+  readonly structures: readonly LoadedStructure[]
 }
 
 /** Metrics returned by the `align` command. */
