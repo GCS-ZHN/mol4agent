@@ -43,7 +43,8 @@ Codex's MCP extension file viewer.
   the same change. Transport-only app tools (`mol_viewer_poll`,
   `mol_capture_deliver`, `mol_capture_fail`, `mol_inspect_deliver`,
   `mol_inspect_fail`, `mol_tmscore_deliver`, `mol_tmscore_fail`,
-  `mol_align_deliver`) stay adapter-internal and `_meta.ui.visibility: ["app"]`.
+  `mol_align_deliver`, `mol_model_deliver`) stay adapter-internal and
+  `_meta.ui.visibility: ["app"]`.
 - `mol_view_file` is the file-tree entrypoint. Its `_meta["openai/ui"]` must
   contain `entrypoints: [{ type: "file", extensions: [...] }]`, plus
   `_meta.ui.resourceUri` and `openai/outputTemplate`. The host calls it with

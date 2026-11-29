@@ -41,6 +41,8 @@ export interface SceneSnapshot {
   readonly label: string
   readonly format: MolFormat
   readonly source: SceneSource
+  /** Initial zero-based model index used when the app loads the primary structure. */
+  readonly model?: number
   /** Every structure ever added; removed structures stay for command replay. */
   readonly structures: readonly SceneStructureSnapshot[]
   /** Host resource URI for a file viewer; absent for agent-opened scenes. */
@@ -66,6 +68,8 @@ export interface SceneRecord {
   readonly label: string
   readonly format: MolFormat
   readonly source: SceneSource
+  /** Initial zero-based model index for the primary structure. */
+  readonly model?: number
   readonly structures: readonly SceneStructureRecord[]
   readonly bytes: Uint8Array
   readonly fileResourceUri?: string
@@ -106,6 +110,7 @@ export class SceneStore {
     readonly label: string
     readonly format: MolFormat
     readonly bytes: Uint8Array
+    readonly model?: number
     readonly commands: readonly MolCommand[]
   }): SceneSnapshot {
     return this.open(input, 'agent', true)
@@ -129,6 +134,7 @@ export class SceneStore {
     readonly label: string
     readonly format: MolFormat
     readonly bytes: Uint8Array
+    readonly model?: number
     readonly fileResourceUri?: string
     readonly fileGzip?: boolean
     readonly commands: readonly MolCommand[]
@@ -150,6 +156,7 @@ export class SceneStore {
       label: input.label,
       format: input.format,
       source,
+      ...(input.model === undefined ? {} : { model: input.model }),
       structures: [primary],
       bytes: input.bytes,
       ...(input.fileResourceUri === undefined ? {} : { fileResourceUri: input.fileResourceUri }),
@@ -457,6 +464,7 @@ function snapshotOf(record: SceneRecord): SceneSnapshot {
     label: record.label,
     format: record.format,
     source: record.source,
+    ...(record.model === undefined ? {} : { model: record.model }),
     structures: record.structures.map(structure => ({
       id: structure.id,
       label: structure.label,

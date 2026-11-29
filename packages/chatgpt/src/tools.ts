@@ -49,6 +49,7 @@ import {
   SessionPathError,
 } from './session.ts'
 import { AlignHub, decodeAlignPayload } from './align.ts'
+import { decodeModelPayload, ModelHub } from './model.ts'
 import { downloadMoleculeSource, FetchTargetError, resolveFetchTarget } from './fetch.ts'
 import { formatInspectResult } from './format-inspect.ts'
 import { baseNameOf, formatOfFile, isBinaryFormat, isGzipFile, isMolxFile, previewFileExtensions } from './formats.ts'
@@ -90,7 +91,8 @@ export const SESSION_URI_PREFIX = 'mol4agent://session/'
 const SELECTOR_HELP =
   'A StructureSelector object. Examples: {"kind":"ligand"}, {"kind":"protein"}, '
   + '{"kind":"chain","chain":"A"}, {"kind":"residues","chain":"A","start":10,"end":25}, '
-  + '{"kind":"residue","chain":"A","index":42}, {"kind":"comp","compId":"ATP"}'
+  + '{"kind":"residue","chain":"A","index":42}, {"kind":"comp","compId":"ATP"}, '
+  + '{"kind":"secondary-structure","value":"sheet"}'
 
 const MEASUREMENT_KINDS = new Set(['chain', 'residue', 'residues', 'comp', 'schema'])
 
@@ -122,6 +124,11 @@ const selectorSchema = z.discriminatedUnion('kind', [
     auth: z.boolean().optional(),
   }),
   z.object({ kind: z.literal('comp'), structureId: structureIdField, compId: z.string().min(1) }),
+  z.object({
+    kind: z.literal('secondary-structure'),
+    structureId: structureIdField,
+    value: z.enum(['helix', 'sheet']),
+  }),
   z.object({
     kind: z.literal('schema'),
     structureId: structureIdField,
@@ -157,6 +164,7 @@ export interface MolToolOptions {
   readonly inspects: InspectHub
   readonly tmscores: TmScoreHub
   readonly aligns: AlignHub
+  readonly models: ModelHub
   readonly sessions: SessionExportHub
   readonly sessionImports: SessionImportHub
   readonly viewerHtml: string
@@ -165,6 +173,7 @@ export interface MolToolOptions {
   readonly captureTimeoutMs: number
   readonly inspectTimeoutMs: number
   readonly alignTimeoutMs: number
+  readonly modelTimeoutMs: number
   readonly tmScoreTimeoutMs: number
   readonly sessionTimeoutMs: number
   readonly captureWidth: number
@@ -175,7 +184,7 @@ export interface MolToolOptions {
 
 /** Register every tool and resource the plugin exposes. */
 export function registerMolTools(server: McpServer, options: MolToolOptions): void {
-  const { store, captures, inspects, tmscores, aligns, sessions, sessionImports } = options
+  const { store, captures, inspects, tmscores, aligns, models, sessions, sessionImports } = options
   // Previous agent scene for a failed `.molx` open, keyed by the new scene id.
   const sessionOpenPrevious = new Map<string, SceneRecord | undefined>()
 
@@ -408,6 +417,8 @@ export function registerMolTools(server: McpServer, options: MolToolOptions): vo
       + 'The viewer appears in the conversation and updates when later mol_style/mol_select/mol_focus/mol_measure calls run.',
     inputSchema: {
       path: z.string().min(1).describe('Structure or .molx session path (.gz supported for structures), absolute or relative to the workspace.'),
+      model: z.number().int().min(0).optional()
+        .describe('Zero-based model/frame index to display for a multi-model structure. Defaults to 0.'),
       ...styleFields,
       select: selectorSchema.optional()
         .describe(`Optional selection to highlight after loading. ${SELECTOR_HELP}`),
@@ -443,10 +454,20 @@ export function registerMolTools(server: McpServer, options: MolToolOptions): vo
       )
     }
     const file = await resolveMoleculeFile(server, args.path, options.maxFileBytes, extra.signal)
+    const model = args.model ?? 0
+    const summary = summarizeSafely(file.bytes, file.format)
+    if (
+      summary !== undefined
+      && (!Number.isInteger(model) || model < 0 || model >= summary.modelCount)
+    ) {
+      throw new Error(
+        `model index ${model} is out of range; ${file.label} has ${summary.modelCount} `
+        + `model${summary.modelCount === 1 ? '' : 's'} (0-${summary.modelCount - 1})`,
+      )
+    }
     const commands: MolCommand[] = [{ op: 'represent', style: styleOf(args) }]
     const target = args.select === undefined ? undefined : normalizeSelector(args.select)
     if (target !== undefined) {
-      const summary = summarizeSafely(file.bytes, file.format)
       if (summary !== undefined) {
         validateSelectorAgainst([{
           id: 'structure',
@@ -471,12 +492,14 @@ export function registerMolTools(server: McpServer, options: MolToolOptions): vo
       label: file.label,
       format: file.format,
       bytes: file.bytes,
+      model,
       commands,
     })
     return textResult(
       `${describeFile(file)}\n\nOpened ${file.label} in the mol4agent viewer. `
-      + 'Primary structure id: "structure". Use mol_style, mol_select, mol_focus, mol_measure, '
-      + 'mol_inspect, or mol_capture to operate it.',
+      + `Model index ${model} selected (zero-based). `
+      + 'Primary structure id: "structure". Use mol_model to switch models and mol_style, '
+      + 'mol_select, mol_focus, mol_measure, mol_inspect, or mol_capture to operate it.',
       { scene },
     )
   })
@@ -597,6 +620,44 @@ export function registerMolTools(server: McpServer, options: MolToolOptions): vo
     return textResult(
       target === undefined ? 'Focused the whole structure.' : `Focused ${describeSelector(target)}.`,
       { scene: next ?? scene },
+    )
+  })
+
+  server.registerTool('mol_model', {
+    title: 'Switch the displayed model',
+    description: 'Switch one loaded multi-model structure to another zero-based model/frame. '
+      + 'Switching keeps representations, colours, camera, measurements, and secondary structure. '
+      + 'Use mol_inspect after switching to read the current model coordinates and styles.',
+    inputSchema: {
+      structureId: structureIdField
+        .describe('Structure id whose model changes. Defaults to "structure".'),
+      model: z.number().int().min(0)
+        .describe('Zero-based model/frame index, e.g. 0 for the first model or 9 for the tenth.'),
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
+  }, async (args, extra) => {
+    const scene = requireScene(store, 'switch models in')
+    const structureId = args.structureId ?? 'structure'
+    if (!activeStructures(scene).some(structure => structure.id === structureId)) {
+      throw new Error(
+        `no active structure with id "${structureId}"; use mol_list_structures to see ids`,
+      )
+    }
+    if (!Number.isInteger(args.model) || args.model < 0) {
+      throw new Error('model must be a non-negative integer')
+    }
+    const commandIndex = scene.commands.length
+    const waiting = models.wait(scene.sceneId, commandIndex, options.modelTimeoutMs, extra.signal)
+    const next = store.pushAgent({ op: 'model', structureId, model: args.model })
+    if (next === null) throw new Error('the active scene is no longer available')
+    const answer = await waiting
+    if (!answer.ok) {
+      throw new Error(`could not switch ${structureId} to model index ${args.model}: ${answer.message}`)
+    }
+    return textResult(
+      `Switched ${structureId} to model index ${answer.model} `
+      + `(${answer.model + 1} / ${answer.modelCount}, zero-based index ${answer.model}). `
+      + 'Use mol_inspect to read the current coordinates and styles.',
     )
   })
 
@@ -1248,6 +1309,29 @@ export function registerMolTools(server: McpServer, options: MolToolOptions): vo
     return textResult('Alignment result delivered.', { ok: true, matched: true })
   })
 
+  server.registerTool('mol_model_deliver', {
+    title: 'Deliver model switch result',
+    description: 'Internal app tool: report the result of executing one model command to a waiting mol_model call.',
+    inputSchema: {
+      sceneId: z.string().min(1),
+      commandIndex: z.number().int().min(0),
+      data: z.string().min(1).describe('JSON: {ok:true,model,modelCount} or {ok:false,message}.'),
+    },
+    _meta: { ui: { visibility: ['app'] } },
+  }, async (args) => {
+    const answer = decodeModelPayload(args.data)
+    if (answer === undefined) {
+      return {
+        isError: true,
+        content: [{ type: 'text', text: 'The model answer was malformed.' }],
+      }
+    }
+    if (!models.deliver(args.sceneId, args.commandIndex, answer)) {
+      return textResult('No tool call was waiting for this model change.', { ok: true, matched: false })
+    }
+    return textResult('Model result delivered.', { ok: true, matched: true })
+  })
+
   server.registerTool('mol_session_export_deliver', {
     title: 'Deliver a Mol* session',
     description: 'Internal app tool: commit native .molx bytes for a pending mol_export_session request.',
@@ -1515,6 +1599,7 @@ function validateSelectorAgainst(
     case 'ligand':
     case 'water':
     case 'ion':
+    case 'secondary-structure':
     case 'schema':
       return
   }
@@ -1666,6 +1751,7 @@ function describeSelector(value: { readonly kind: string } & Record<string, unkn
     case 'residue': return `residue ${String(value.chain ?? '')}${String(value.index)}${scope}`.trim()
     case 'residues': return `residues ${String(value.chain ?? '')}${String(value.start)}-${String(value.end)}${scope}`.trim()
     case 'comp': return `residues named ${String(value.compId)}${scope}`
+    case 'secondary-structure': return `${String(value.value) === 'sheet' ? 'beta sheet' : 'helix'} residues${scope}`
     default: return `${value.kind}${scope}`
   }
 }

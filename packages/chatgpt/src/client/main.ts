@@ -272,7 +272,7 @@ async function applyScene(scene: SceneSnapshot): Promise<boolean> {
         const data = await readStructure(scene, primary)
         await currentViewer.load(
           { data, format: primary.format, label: primary.label },
-          { id: primary.id },
+          { id: primary.id, ...(scene.model === undefined ? {} : { model: scene.model }) },
         )
         loadedStructureIds = [primary.id]
       }
@@ -317,6 +317,9 @@ async function applyScene(scene: SceneSnapshot): Promise<boolean> {
         if (!result.ok) console.warn('[mol4agent]', result.message)
         if (commands[offset]?.op === 'align') {
           await deliverAlign(scene.sceneId, firstIndex + offset, result)
+        }
+        if (commands[offset]?.op === 'model') {
+          await deliverModel(scene.sceneId, firstIndex + offset, result)
         }
       }
       appliedCommands = scene.commands.length
@@ -435,6 +438,25 @@ async function deliverAlign(
       data: JSON.stringify(answer),
     },
   }).catch(reason => { console.warn('[mol4agent] align delivery failed', reason) })
+}
+
+async function deliverModel(
+  sceneId: string,
+  commandIndex: number,
+  result: CommandResult,
+): Promise<void> {
+  const data = result.ok ? result.data as { model?: number; modelCount?: number } | undefined : undefined
+  const answer = result.ok && typeof data?.model === 'number' && typeof data.modelCount === 'number'
+    ? { ok: true, model: data.model, modelCount: data.modelCount }
+    : { ok: false, message: result.ok ? 'the viewer returned no model information' : result.message }
+  await app.callServerTool({
+    name: 'mol_model_deliver',
+    arguments: {
+      sceneId,
+      commandIndex,
+      data: JSON.stringify(answer),
+    },
+  }).catch(reason => { console.warn('[mol4agent] model delivery failed', reason) })
 }
 
 async function deliverInspect(pending: PendingInspect): Promise<void> {

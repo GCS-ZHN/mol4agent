@@ -55,6 +55,7 @@ test('lists the agent tools and the viewer resource', async t => {
     'mol_focus',
     'mol_measure',
     'mol_inspect',
+    'mol_model',
     'mol_align',
     'mol_tmscore',
     'mol_capture',
@@ -67,6 +68,7 @@ test('lists the agent tools and the viewer resource', async t => {
     'mol_tmscore_deliver',
     'mol_tmscore_fail',
     'mol_align_deliver',
+    'mol_model_deliver',
     'mol_session_export_deliver',
     'mol_session_export_fail',
     'mol_session_import_deliver',
@@ -689,6 +691,104 @@ test('adds, lists, and removes structures in one scene', async t => {
   })
   assert.equal(scoped.isError, true)
   assert.match(scoped.content[0].text, /no active structure with id "missing"/)
+})
+
+test('mol_open selects an initial model and rejects out-of-range indexes', async t => {
+  const { client } = await withClient(t)
+  const twoModels = join(repoRoot, 'fixtures/1crn-2models.pdb')
+  const opened = await client.callTool({
+    name: 'mol_open',
+    arguments: { path: twoModels, model: 1 },
+  })
+  assert.equal(opened.isError, undefined)
+  assert.equal(opened.structuredContent?.scene.model, 1)
+  assert.match(opened.content[0].text, /Model index 1 selected/)
+
+  const bad = await client.callTool({
+    name: 'mol_open',
+    arguments: { path: twoModels, model: 2 },
+  })
+  assert.equal(bad.isError, true)
+  assert.match(bad.content[0].text, /model index 2 is out of range/)
+  assert.match(bad.content[0].text, /has 2 models \(0-1\)/)
+})
+
+test('rendezvous: mol_model reports the applied index and viewer errors', async t => {
+  const { client } = await withClient(t, { modelTimeoutMs: 4000 })
+  const twoModels = join(repoRoot, 'fixtures/1crn-2models.pdb')
+  const opened = await client.callTool({ name: 'mol_open', arguments: { path: twoModels } })
+  const scene = opened.structuredContent.scene
+
+  const pending = client.callTool({
+    name: 'mol_model',
+    arguments: { model: 1 },
+  })
+  let poll
+  for (let attempt = 0; attempt < 4; attempt += 1) {
+    poll = await client.callTool({
+      name: 'mol_viewer_poll',
+      arguments: { sceneId: scene.sceneId, revision: scene.revision, timeoutMs: 1000 },
+    })
+    if (poll.structuredContent?.scene?.commands.some(command => command.op === 'model')) break
+  }
+  const polledScene = poll.structuredContent.scene
+  const commandIndex = polledScene.commands.findIndex(command => command.op === 'model')
+  assert.ok(commandIndex >= 0)
+  assert.deepEqual(polledScene.commands[commandIndex], {
+    op: 'model',
+    structureId: 'structure',
+    model: 1,
+  })
+  assert.deepEqual(polledScene.model, 0)
+
+  const answer = await client.callTool({
+    name: 'mol_model_deliver',
+    arguments: {
+      sceneId: scene.sceneId,
+      commandIndex,
+      data: JSON.stringify({ ok: true, model: 1, modelCount: 2 }),
+    },
+  })
+  assert.equal(answer.structuredContent?.matched, true)
+  const switched = await pending
+  assert.equal(switched.isError, undefined)
+  assert.match(switched.content[0].text, /model index 1 \(2 \/ 2/)
+
+  const failing = client.callTool({
+    name: 'mol_model',
+    arguments: { model: 5 },
+  })
+  for (let attempt = 0; attempt < 4; attempt += 1) {
+    poll = await client.callTool({
+      name: 'mol_viewer_poll',
+      arguments: { sceneId: scene.sceneId, revision: polledScene.revision, timeoutMs: 1000 },
+    })
+    if (poll.structuredContent?.scene?.commands.filter(command => command.op === 'model').length === 2) break
+  }
+  const latest = poll.structuredContent.scene
+  const latestIndex = latest.commands.map(command => command.op).lastIndexOf('model')
+  assert.ok(latestIndex >= 0)
+  await client.callTool({
+    name: 'mol_model_deliver',
+    arguments: {
+      sceneId: scene.sceneId,
+      commandIndex: latestIndex,
+      data: JSON.stringify({
+        ok: false,
+        message: 'model index 5 is out of range; this structure has 2 models (0-1)',
+      }),
+    },
+  })
+  const rejected = await failing
+  assert.equal(rejected.isError, true)
+  assert.match(rejected.content[0].text, /model index 5 is out of range/)
+
+  const unknown = await client.callTool({
+    name: 'mol_model',
+    arguments: { structureId: 'missing', model: 0 },
+  })
+  assert.equal(unknown.isError, true)
+  assert.match(unknown.content[0].text, /no active structure with id "missing"/)
 })
 
 test('rendezvous: inspection answer with appearance and selection groups', async t => {

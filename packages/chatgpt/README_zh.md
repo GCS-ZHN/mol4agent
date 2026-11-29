@@ -121,6 +121,10 @@ store 保留一个**活跃 agent scene** 和多个独立的 **file-viewer scene*
 场景日志里，后续新 tab 能重放同一叠加。`mol_tmscore` 是只读查询，不移动结构。
 两者和 inspection 复用同一套长轮询会合。
 
+`mol_open` 接受 0-based `model` 参数，让多模型文件直接打开到指定帧。
+`mol_model` 追加可重放的 `model` 命令，并等待 tab 回报实际应用的索引和帧数；
+切换会保留表示、颜色、相机、测量和 Mol* 二级结构，越界索引会报错且不移动当前帧。
+
 ### 截图会合
 
 `mol_capture` 入队后等待；`mol_open` 打开的 agent tab 在下一次轮询里 claim，
@@ -138,15 +142,16 @@ store 保留一个**活跃 agent scene** 和多个独立的 **file-viewer scene*
 | `mol_info` | `path` | 汇总链/残基/原子/配体，不打开页面。 |
 | `mol_interface` | `path`、`chainsA`、`chainsB`、`cutoff?` | 找两组链之间的界面残基（默认 8 Å），仅 PDB-like。 |
 | `mol_fetch` | `entry_id`、`target_path`、`source_db?` | 从在线数据库下载结构并保存到 `target_path`。`source_db` 默认 `rcsb-pdb`，见[数据库来源](#数据库来源)。目标为目录（或以 `/` 结尾）时自动追加来源文件名；无后缀的路径补上来源后缀。返回保存路径和结构摘要。 |
-| `mol_open` | `path`、`type?`、`color?`、`colorParams?`、`select?`、`focus?` | 打开结构或 Mol* 原生 `.molx` 会话，渲染 MCP App 卡片，可选高亮/聚焦。`.molx` 总会得到独立场景并用 Mol* 原生导入器恢复。 |
+| `mol_open` | `path`、`model?`、`type?`、`color?`、`colorParams?`、`select?`、`focus?` | 打开结构或 Mol* 原生 `.molx` 会话，渲染 MCP App 卡片，可选设置初始的 0-based model 并高亮/聚焦。`.molx` 总会得到独立场景并用 Mol* 原生导入器恢复。 |
 | `mol_add_structure` | `path`、`id?`、`type?`、`color?`、`colorParams?`、`focus?` | 向活跃场景追加结构，返回供选择器和对齐工具使用的稳定 id。 |
 | `mol_list_structures` | — | 列出活跃结构的 id、标签和格式。 |
 | `mol_remove_structure` | `structureId` | 从场景移除一个结构，其他结构和 tab 保持打开。 |
 | `mol_style` | `type?`、`color?`、`target?`、`replace?`、`colorParams?` | 默认替换当前表示（`replace: true`），传 `replace: false` 时叠加。`target` 只限定新表示的覆盖范围。`colorParams.value` 只对 `uniform` 生效，接受 CSS 颜色名（`"red"`）、十六进制（`"#ff0000"`）或整数（`16711680`）；非法颜色会被拒绝，结果会回显解析后的十六进制。 |
 | `mol_select` | `target`、`mode?`、`focus?` | 选择/高亮。 |
 | `mol_focus` | `target?` | 聚焦选择集或整体。 |
+| `mol_model` | `structureId?`、`model` | 把已加载结构切到另一个 0-based model/frame；返回 `{ model, modelCount }`，保留样式、相机和二级结构。 |
 | `mol_measure` | `kind`、`targets` | 距离（2）/角度（3）/二面角（4）。 |
-| `mol_inspect` | `target?`、`detail?`、`limit?` | 读取实时页面：总数、完整组分计数、残基/原子行、表示样式、`baseColor`/`visibleColor`、appearance 叠加层，以及 selection/focus 分组。`target` 接受任意选择器，外加 `{"kind":"selection"}` 和 `{"kind":"focus"}`。 |
+| `mol_inspect` | `target?`、`detail?`、`limit?` | 读取实时页面：总数、当前 `model`/`modelCount`、Mol* `secondaryStructureCounts` 和逐残基二级结构、完整组分计数、残基/原子行、表示样式、`baseColor`/`visibleColor`、appearance 叠加层，以及 selection/focus 分组。`target` 接受任意选择器，外加 `{"kind":"selection"}` 和 `{"kind":"focus"}`。 |
 | `mol_align` | `reference`、`target`、`method?`、`referenceChain?`、`targetChain?` | 用 `tm-align`（默认）或 `sequence` 把 `target` 叠到 `reference` 上，返回 RMSD、对齐长度和 TM-score。 |
 | `mol_tmscore` | `reference`、`target` | 只读 TM-align 比较两个选择集，不移动结构。 |
 | `mol_capture` | `width?`、`height?`、`transparent?` | 从打开页返回 PNG，并保存到 `.mol4agent/captures/`。 |
@@ -156,6 +161,7 @@ store 保留一个**活跃 agent scene** 和多个独立的 **file-viewer scene*
 app/宿主专用内部工具：`mol_viewer_poll`、`mol_capture_deliver`、
 `mol_capture_fail`、`mol_inspect_deliver`、`mol_inspect_fail`、
 `mol_tmscore_deliver`、`mol_tmscore_fail`、`mol_align_deliver`、
+`mol_model_deliver`、
 `mol_session_export_deliver`、`mol_session_export_fail`、
 `mol_session_import_deliver`、`mol_session_import_fail`，以及文件树
 入口 `mol_view_file`。
@@ -172,7 +178,15 @@ app/宿主专用内部工具：`mol_viewer_poll`、`mol_capture_deliver`、
 { "kind": "residues", "chain": "A", "start": 10, "end": 25 }
 { "kind": "residue", "chain": "A", "index": 42 }
 { "kind": "comp", "compId": "ATP" }
+{ "kind": "secondary-structure", "value": "sheet" }
 ```
+
+`{"kind":"secondary-structure","value":"helix"|"sheet"}` 直接使用 Mol* 对
+已加载结构的二级结构注释，可用于 `mol_style`、`mol_select`、`mol_focus`
+和 `mol_inspect`；不会重新解析文件，也没有独立的 DSSP 实现。
+
+表示类型 `licorice` 是纯键 stick，`ball-and-stick` 是球 + 键。Mol* 没有独立
+的 `stick` 类型，用户说 stick 时映射到 `licorice`。
 
 场景中有多个结构时，任何选择器都可以加 `structureId`：
 
@@ -279,7 +293,7 @@ codex plugin add mol4agent@mol4agent-local
   目标路径。
 - 文件上限 64 MiB，`.gz` 解压后同样受 64 MiB 限制；宿主资源回退需要
   `DecompressionStream`，渲染需要 WebGL。
-- 没有多模型/轨迹切换 UI；core 支持 label，但这里没有暴露 label 工具。
+- core 支持 label，但这里没有暴露 label 工具。
 
 ## 开发
 
