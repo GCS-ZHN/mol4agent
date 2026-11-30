@@ -109,7 +109,7 @@ codex plugin marketplace add GCS-ZHN/mol4agent
 codex plugin add mol4agent@mol4agent-github
 ```
 
-新开会话（若插件列表不刷新则重启 app）后让 agent 执行：
+安装或更新后，建议重启 ChatGPT/Codex app 并新开会话，然后让 agent 执行：
 
 > 打开 fixtures/1atp.pdb，用卡通表示、chain-id 配色，高亮配体 ATP 并聚焦，
 > 然后截图。
@@ -117,6 +117,9 @@ codex plugin add mol4agent@mol4agent-github
 首次预览分子文件时，Codex 会询问是否用 mol4agent 打开该扩展名，选一次
 **Yes** 即可。**Open with** 仍可切回内置文本/代码预览，每个结构 tab 保持
 自己的 scene。
+
+远程 Codex 会话只需要在运行 MCP server 的远程机器上安装插件；这一份安装同时
+提供 `mol_*` 工具与 MCP App viewer，本地不需要再装。
 
 ### 本地开发安装
 
@@ -153,16 +156,24 @@ pnpm --filter @gcszhn/mol4agent-opencode build
 # "plugins": ["/path/to/mol4agent/packages/opencode"]
 ```
 
+安装或更新后，建议重启 OpenCode Desktop 和 server 端的 OpenCode 服务
+（`opencode service restart`；若 `opencode serve` 在前台运行则重启该进程）。
+桌面端在启动时加载 GUI bundle，服务重启后才会重新加载 server 插件与
+`mol_*` 工具。
+
 用 **Ctrl+P**（`/open`）文件检索或「Open molecular structure」命令打开结构；
 内置文件树不会把 `.pdb` 点击路由给插件。然后让 agent：
 
 > 打开 fixtures/1atp.pdb，用 cartoon 和 chain-id 着色，高亮 ATP，聚焦并截图。
 
 **远程（SSH）会话**需要把插件同时安装在桌面机（全局配置：面板与选文件）和远程
-server（`mol_*` 工具）。viewer 的 RPC 会路由到会话所属 server，路径也在那里解析；
-只装在远程时 agent 有工具，但桌面端没有面板。浏览器端（`opencode serve`）**只有
-工具**：Mol* 面板依赖桌面端的本地 GUI 插件宿主，`mol_open` 在网页端可用，但没有
-viewer 挂载，`mol_capture` 会超时。详见
+server（`mol_*` 工具）；两端都必须是 OpenCode 2.2+（两半通过 v2 插件 GUI API 与
+RPC 通信，v1 不支持），并使用相同的 mol4agent 版本。远程查看必须使用桌面端的
+**SSH server** 入口；普通 HTTP server 地址与 `opencode pair` 链接只有工具
+（浏览器会话没有 plugin-GUI 宿主）。viewer 的 RPC 会路由到会话所属 server，路径
+也在那里解析；只装在远程时 agent 有工具，但桌面端没有面板。浏览器端
+（`opencode serve`）**只有工具**：Mol* 面板依赖桌面端的本地 GUI 插件宿主，
+`mol_open` 在网页端可用，但没有 viewer 挂载，`mol_capture` 会超时。详见
 [远程 server 与网页端](packages/opencode/README_zh.md#远程-server-与网页端)。
 
 每个结构标签在打开期间保留相机、样式和选择；不用的标签记得关闭（每个常驻

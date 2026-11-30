@@ -243,8 +243,7 @@ codex plugin marketplace add GCS-ZHN/mol4agent
 codex plugin add mol4agent@mol4agent-github
 ```
 
-然后新开一个会话（若插件列表不刷新则重启 app）。插件会提供 `mol_*` 工具和
-viewer MCP App。
+然后按[安装或更新后](#安装或更新后)操作。插件会提供 `mol_*` 工具和 viewer MCP App。
 
 ### 本地开发安装
 
@@ -266,6 +265,17 @@ codex plugin add mol4agent@mol4agent-local
 
 安装脚本把构建产物复制到稳定的本地 marketplace，并把 `.mcp.json` 改写为绝对
 路径；仓库里的 `.mcp.json` 保持可移植。
+
+### 安装或更新后
+
+建议重启 ChatGPT/Codex app，然后新开一个会话。app 会重新拉起插件的 stdio MCP
+server 并重新加载 MCP App；只新开会话可能不会刷新 app 启动时缓存的插件列表。
+
+### 远程会话
+
+插件只需要安装在 Codex 运行 MCP server 的那台机器（会话所在机器）。这一份安装
+同时提供 `mol_*` 工具和 MCP App viewer，客户端不需要再装一份。这一点与 OpenCode
+适配不同：OpenCode 的 GUI 半需要单独装在桌面端。
 
 ## 限制
 

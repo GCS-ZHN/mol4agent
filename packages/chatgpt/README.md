@@ -276,8 +276,8 @@ codex plugin marketplace add GCS-ZHN/mol4agent
 codex plugin add mol4agent@mol4agent-github
 ```
 
-Start a new conversation (or restart the app if the plugin list does not
-refresh). The plugin contributes the `mol_*` tools and the viewer MCP App.
+Then follow [After installing or updating](#after-installing-or-updating). The
+plugin contributes the `mol_*` tools and the viewer MCP App.
 
 ### Local development install
 
@@ -300,6 +300,19 @@ codex plugin add mol4agent@mol4agent-local
 The install script copies the built plugin to a stable local marketplace and
 rewrites `.mcp.json` with absolute paths. The repository `.mcp.json` remains
 portable.
+
+### After installing or updating
+
+Restart the ChatGPT/Codex app, then start a new conversation. The app respawns
+the plugin's stdio MCP server and reloads its MCP App; a new conversation alone
+may not refresh a plugin list the app cached at launch.
+
+### Remote sessions
+
+Install the plugin only on the machine where Codex runs the MCP server (the
+session's machine). That one install provides both the `mol_*` tools and the MCP
+App viewer to the host; no client-side copy is needed. This is unlike the
+OpenCode adapter, which has a separate GUI half installed on the desktop.
 
 ## Limitations
 

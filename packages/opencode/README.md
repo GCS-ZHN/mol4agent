@@ -109,11 +109,13 @@ session's own server:
   on the server that owns the session, and paths are resolved there against the
   session's workspace directory. The GUI never interprets a path with the
   client OS's rules.
-- To view structures in a **remote desktop session**, install the plugin both on
-  the desktop machine (global config: provides the GUI and the file picker) and
-  on the remote server (provides the `mol_*` tools). A remote-only install shows
-  the tools but no panel: the desktop does not load GUI bundles from a
-  non-builtin server.
+- To view structures in a **remote desktop session**, connect from the desktop
+  app over **SSH** and install the plugin both on the desktop machine (global
+  config: provides the GUI and the file picker) and on the remote server
+  (provides the `mol_*` tools). A remote-only install shows the tools but no
+  panel: the desktop does not load GUI bundles from a non-builtin server. HTTP
+  server addresses and `opencode pair` links provide no GUI host; a browser
+  session on one is tool-only (see the next section).
 - The system file picker ("Open molecular structure") reads files on the
   desktop machine, so it is disabled for remote sessions. Use Ctrl+P file
   search, click a `.pdb`/`.cif` path in the conversation, or ask the agent to
@@ -127,8 +129,8 @@ never mounts `./gui-experimental`: there is no side panel, no viewer, and no
 capture target. The server half still works — `mol_open` records the scene and
 the `mol_*` tools run on the session's server — but `mol_capture` and
 `mol_inspect` time out because no viewer exists to render or answer. Use the
-desktop app (local, or connected to a remote server) for the viewer; a browser
-session is tool-only.
+desktop app (local, or connected to a remote server over SSH) for the viewer; a
+browser session is tool-only.
 
 ## Tools
 
@@ -349,6 +351,57 @@ web](#remote-servers-and-the-web) for a remote setup). GUI rebuilds reload in
 every window without a restart
 (`pnpm --filter @gcszhn/mol4agent-opencode build`); server changes need a
 `/reload`.
+
+### After installing or updating
+
+Restart both halves so they load the new code:
+
+- **Desktop app**: quit and reopen OpenCode Desktop. Its plugin host loads the
+  `./gui-experimental` bundle at startup; a window reload alone does not pick up
+  a newly installed plugin that failed its first load.
+- **Server service**: restart the OpenCode service that owns the session
+  (`opencode service restart` on that host), or restart the `opencode serve`
+  process if it runs in the foreground. This reloads the server plugin and the
+  `mol_*` tools; `/reload` refreshes the plugin configuration, but a full service
+  restart is the reliable path after installing or updating a package.
+
+For a local install, quitting the desktop app also restarts its built-in server.
+For a remote setup, do both: restart the desktop app locally and the OpenCode
+service on the remote server.
+
+### Remote servers (SSH): install on both ends
+
+The panel and the tools are two halves of one plugin, loaded by two different
+OpenCode processes. For a session on a remote (SSH) server, install the plugin
+on **both** machines, and run **OpenCode v2.2+** on both:
+
+| Where | What it provides | Install |
+|---|---|---|
+| Desktop machine (the OpenCode desktop app) | GUI half: the Mol* side panel, the pick-file command, and the Ctrl+P `LinkHandler` | `opencode plugin add @gcszhn/mol4agent-opencode` (or the checkout path) in the **desktop** global config |
+| Remote server (the host that owns the session) | Server half: the `mol_*` tools and the `mol4agent` RPC methods; it reads/writes structures and captures on that server | Run the same `opencode plugin add ...` **on the remote host** (or add the checkout path to its `opencode.json(c)`) |
+
+- **OpenCode v2 only.** The two halves communicate over OpenCode v2's plugin RPC
+  (`@opencode/plugin/rpc`). v1 has no `@opencode/plugin` RPC layer, no GUI
+  plugin API, and no DOM/WebGL, so this adapter cannot run there at all. Within
+  v2, the GUI plugin API starts at 2.2.0.
+- **Connect over SSH.** Remote viewing requires the desktop app's **SSH server**
+  entry. HTTP server addresses and `opencode pair` links are tool-only: a
+  browser session has no plugin-GUI bridge, so `mol_open` records the scene but
+  no panel mounts and `mol_capture`/`mol_inspect` time out. The server RPC
+  itself is reachable over HTTP, but the Mol* panel requires the desktop app's
+  local GUI-plugin host, so use SSH for remote viewing.
+- Use the **same mol4agent version** on both ends so the `mol4agent` RPC
+  contract matches.
+- A **remote-only** install (server only) exposes the `mol_*` tools but no
+  panel: the desktop app loads `./gui-experimental` bundles only from its
+  built-in local server, never from a remote server. A **desktop-only** install
+  shows the panel but has no tools or RPC methods on the remote server.
+- The GUI sends every RPC through `session.server.client`, so paths, captures,
+  and downloads run on the remote server, not the desktop machine. The system
+  file picker is disabled for remote sessions; use Ctrl+P file search,
+  conversation links, or `mol_open`.
+- The browser app (`opencode serve`) remains tool-only even with a remote
+  install; the panel needs the desktop app's local GUI-plugin host.
 
 ## Development
 

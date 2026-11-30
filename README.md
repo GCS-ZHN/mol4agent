@@ -132,8 +132,8 @@ codex plugin marketplace add GCS-ZHN/mol4agent
 codex plugin add mol4agent@mol4agent-github
 ```
 
-Start a new conversation (or restart the app if the plugin list does not
-refresh) and ask:
+After installing or updating, restart the ChatGPT/Codex app and start a new
+conversation, then ask:
 
 > Open fixtures/1atp.pdb, use cartoon with chain-id coloring, highlight ATP,
 > focus it, and capture a screenshot.
@@ -141,6 +141,10 @@ refresh) and ask:
 The first preview of a molecular file asks whether to use mol4agent for that
 extension; choose **Yes** once. **Open with** still offers the built-in
 text/code viewer, and every structure tab keeps its own scene.
+
+In a remote Codex session, install the plugin only on the remote machine that
+runs the MCP server. That one install provides both the `mol_*` tools and the
+MCP App viewer; no local copy is needed.
 
 ### Local development install
 
@@ -180,6 +184,11 @@ pnpm --filter @gcszhn/mol4agent-opencode build
 # "plugins": ["/path/to/mol4agent/packages/opencode"]
 ```
 
+After installing or updating, restart OpenCode Desktop and the server's OpenCode
+service (`opencode service restart`; restart the `opencode serve` process if it
+runs in the foreground). The desktop loads the GUI bundle at startup, and the
+service reloads the server plugin and `mol_*` tools.
+
 Open a structure with **Ctrl+P** (`/open`) file search or the **Open molecular
 structure** command; the built-in file tree does not route `.pdb` clicks to
 plugins. Then ask the agent:
@@ -188,9 +197,14 @@ plugins. Then ask the agent:
 > focus it, and capture a screenshot.
 
 For a **remote (SSH) session**, install the plugin on both the desktop machine
-(global config: the panel and picker) and the server (the `mol_*` tools). The
-viewer RPC is routed to the session's own server, and paths are resolved there.
-A remote-only install exposes the tools without a desktop panel. The browser app
+(global config: the panel and picker) and the server (the `mol_*` tools). Both
+ends must run OpenCode 2.2+ (the two halves talk over the v2 plugin GUI API and
+RPC; v1 is unsupported) and the same mol4agent version. Remote viewing requires
+the desktop app's **SSH** server entry; HTTP server addresses and
+`opencode pair` links are tool-only (a browser session has no plugin-GUI host).
+The viewer RPC is routed to the session's own server, and paths are resolved
+there. A remote-only install exposes the tools without a desktop panel. The
+browser app
 (`opencode serve`) is **tool-only**: the Mol* panel depends on the desktop app's
 local GUI-plugin host, so `mol_open` works there but no viewer mounts and
 `mol_capture` times out. See

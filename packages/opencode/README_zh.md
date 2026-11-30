@@ -85,9 +85,11 @@ OpenCode 2.3 的窗口插件宿主只会从桌面端**内置 server**加载 GUI 
 - GUI 的每次 RPC 调用都走 `session.server.client`，并带上会话服务端的 location。
   `mol_open`、样式、聚焦、测量与截图都在会话所属 server 上执行；路径也由该 server
   按会话 workspace 解析。GUI 绝不用客户端操作系统的规则判断/改写路径。
-- 在**远程桌面会话**中查看结构时，插件需要同时安装在桌面机（全局配置：提供 GUI 与
-  选文件）和远程 server（提供 `mol_*` 工具）。只装在远程时 agent 能看到工具，但桌面
-  端没有面板：桌面端不会从非内置 server 加载 GUI bundle。
+- 在**远程桌面会话**中查看结构时，必须从桌面端走 **SSH 连接**，并同时安装在桌面机
+  （全局配置：提供 GUI 与选文件）和远程 server（提供 `mol_*` 工具）。只装在远程时
+  agent 能看到工具，但桌面端没有面板：桌面端不会从非内置 server 加载 GUI bundle。
+  普通 HTTP server 地址与 `opencode pair` 链接没有 GUI 宿主；浏览器会话只能使用工具
+  （见下一节）。
 - 「Open molecular structure」系统选文件读取的是**桌面机**上的文件，因此远程会话下
   会禁用。请改用 Ctrl+P 文件检索、点击对话中的 `.pdb`/`.cif` 路径，或让 agent 执行
   `mol_open`；这些方式都会把路径交给会话所属 server 解析。
@@ -98,8 +100,8 @@ Mol* 面板依赖**桌面端的本地 GUI 插件宿主**。`opencode serve` 提�
 网页端没有 plugin-GUI bridge，不会挂载 `./gui-experimental`：没有侧栏、没有 viewer，
 也没有截图目标。server 部分仍然可用——`mol_open` 会在会话所属 server 上记录场景、
 `mol_*` 工具照常执行——但由于没有 viewer 渲染或回答，`mol_capture` 与
-`mol_inspect` 会超时。查看结构请使用桌面端（本地，或连接远程 server）；浏览器
-会话只能使用工具。
+`mol_inspect` 会超时。查看结构请使用桌面端（本地，或通过 SSH 连接远程 server）；
+浏览器会话只能使用工具。
 
 ## 工具
 
@@ -283,6 +285,48 @@ pnpm --filter @gcszhn/mol4agent-opencode build
 server 部分按当前 location 加载；GUI 部分由桌面端从其内置 server 加载（远程安装见
 [远程 server 与网页端](#远程-server-与网页端)）。GUI 重新构建后无需重启即可
 热更新（`pnpm --filter @gcszhn/mol4agent-opencode build`）；server 改动需要 `/reload`。
+
+### 安装或更新后
+
+建议重启两半，让它们加载新代码：
+
+- **桌面端**：退出并重新打开 OpenCode Desktop。插件宿主在启动时加载
+  `./gui-experimental`；只刷新窗口无法加载首次加载失败的新插件。
+- **server service**：重启会话所属的 OpenCode 服务（在该主机上执行
+  `opencode service restart`）；如果 `opencode serve` 在前台运行，则重启该进程。
+  这会重新加载 server 插件与 `mol_*` 工具；`/reload` 只刷新插件配置，安装或
+  更新包后完整重启服务更可靠。
+
+本地安装时，退出桌面端也会重启其内置 server。远程安装时两端都要做：本地重启
+桌面端，远程 server 重启 OpenCode 服务。
+
+### 远程 server（SSH）：两端都要安装
+
+面板与工具是同一个插件的两半，由两个不同的 OpenCode 进程分别加载。会话位于远程
+（SSH）server 时，**两端都要安装插件**，且两端都必须是 **OpenCode v2.2+**：
+
+| 位置 | 提供什么 | 安装方式 |
+|---|---|---|
+| 桌面机（运行 OpenCode 桌面端） | GUI 半：Mol* 侧栏面板、选文件命令、Ctrl+P `LinkHandler` | 在**桌面机的全局配置**执行 `opencode plugin add @gcszhn/mol4agent-opencode`（或写入本地源码目录） |
+| 远程 server（会话所属主机） | server 半：`mol_*` 工具与 `mol4agent` RPC 方法；结构读写与截图都在该 server 上完成 | 在**远程主机**执行同样的 `opencode plugin add ...`（或把源码目录加入它的 `opencode.json(c)`） |
+
+- **仅支持 OpenCode v2。** 两半通过 OpenCode v2 的插件 RPC（`@opencode/plugin/rpc`）
+  通信。v1 没有 `@opencode/plugin` RPC 层、没有 GUI 插件 API，也没有 DOM/WebGL，
+  本适配器完全无法运行；在 v2 内部，GUI 插件 API 从 2.2.0 才开始提供。
+- **必须用 SSH 连接。** 远程查看请使用桌面端的 **SSH server** 入口。普通 HTTP
+  server 地址与 `opencode pair` 链接只有工具：浏览器会话没有 plugin-GUI bridge，
+  `mol_open` 会记录场景，但没有面板挂载，`mol_capture`/`mol_inspect` 会超时。
+  server 端 RPC 本身可以走 HTTP，但 Mol* 面板依赖桌面端的本地 GUI 插件宿主；
+  远程查看请用 SSH。
+- 两端使用**相同的 mol4agent 版本**，以保证 `mol4agent` RPC 契约一致。
+- **只装远程**（仅 server 端）时 agent 能看到 `mol_*` 工具，但没有面板：桌面端只从
+  内置本地 server 加载 `./gui-experimental`，不会从远程 server 加载。**只装桌面**
+  时能看到面板，但远程 server 上没有工具与 RPC 方法。
+- GUI 的每次 RPC 都走 `session.server.client`，所以路径解析、截图、下载都发生在
+  远程 server，而不是桌面机。远程会话下系统选文件被禁用；请用 Ctrl+P 文件检索、
+  对话中的路径链接，或 `mol_open`。
+- 即使装了远程端，浏览器端（`opencode serve`）仍然只有工具；面板依赖桌面端的
+  本地 GUI 插件宿主。
 
 ## 开发
 
