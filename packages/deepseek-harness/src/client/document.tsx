@@ -71,6 +71,8 @@ interface LoadedMark {
   structureIds: string[]
   /** Tool call whose `.molx` import already produced the current scene. */
   importCallId?: string
+  /** Assembly the primary structure was loaded with. */
+  assembly?: string
 }
 
 const EMPTY_MARK: LoadedMark = {
@@ -116,6 +118,7 @@ export function MolBody(props: MolBodyProps): ReactNode {
   const handledImports = useRef(new Set<string>())
   const applyFailures = useRef<string[]>([])
   const applyChain = useRef<Promise<void>>(Promise.resolve())
+  // Latest projected scene, read by reload/sync without rebuilding callbacks.
   const tRef = useRef(props.t)
   tRef.current = props.t
   const themeRef = useRef(props.theme)
@@ -185,9 +188,14 @@ export function MolBody(props: MolBodyProps): ReactNode {
       if (viewerRef.current !== viewer) return
       const bytes = isGzipFile(latest.path) ? await gunzipBytes(raw, MAX_PREVIEW_BYTES) : raw
       const scene = projectionRef.current?.tabs?.[latest.path]
+      const assembly = scene?.structures?.[0]?.assembly
       await viewer.load(
         { data: bytes, format: latest.format, label: baseNameOf(latest.path) },
-        { id: 'structure', ...(scene?.model === undefined ? {} : { model: scene.model }) },
+        {
+          id: 'structure',
+          ...(scene?.model === undefined ? {} : { model: scene.model }),
+          ...(assembly === undefined ? {} : { assembly }),
+        },
       )
       latest.addResource(latest.resourceAddress)
       if (latest.content.kind === 'renderer') latest.content.loaded(latest.version ?? 'unknown')
@@ -197,6 +205,7 @@ export function MolBody(props: MolBodyProps): ReactNode {
         sceneKey: undefined,
         applied: 0,
         structureIds: ['structure'],
+        ...(assembly === undefined ? {} : { assembly }),
       }
       handledAligns.current.clear()
       alignResults.current.clear()
@@ -226,7 +235,10 @@ export function MolBody(props: MolBodyProps): ReactNode {
       const bytes = isGzipFile(structure.path) ? await gunzipBytes(raw, MAX_PREVIEW_BYTES) : raw
       const entry = await viewer.addStructure(
         { data: bytes, format: structure.format, label: structure.label },
-        { id: structure.id },
+        {
+          id: structure.id,
+          ...(structure.assembly === undefined ? {} : { assembly: structure.assembly }),
+        },
       )
       loaded.current.structureIds = [...loaded.current.structureIds, entry.id]
     }
@@ -400,16 +412,21 @@ export function MolBody(props: MolBodyProps): ReactNode {
             // This tab was restored from a `.molx` session: Mol*'s native
             // import replaces the scene, so no structure file is loaded.
             if (!(await importScene(scene.sessionImport, scene.sceneKey)).ok) return
-          } else if (!firstScene && !alreadyImported && !isMolxFile(scene.path)) {
+          } else if (!alreadyImported && !isMolxFile(scene.path)) {
             // A new scene is a fresh open: reload the bytes so old measurements,
             // selection components, and styles do not leak into the new scene.
-            // The first scene after a viewer mount is already loaded, so skip it.
-            // A `.molx` scene is restored by the pending import, not `reload`.
-            await reload()
-            loaded.current.sceneKey = scene.sceneKey
-            loaded.current.applied = 0
-            handledAligns.current.clear()
-            alignResults.current.clear()
+            // The first scene after a viewer mount is already loaded, except
+            // when the agent asked for an assembly the mount did not build.
+            const requestedAssembly = scene.structures?.[0]?.assembly ?? 'first'
+            const loadedAssembly = loaded.current.assembly ?? 'first'
+            const assemblyChanged = requestedAssembly !== loadedAssembly
+            if (!firstScene || assemblyChanged) {
+              await reload()
+              loaded.current.sceneKey = scene.sceneKey
+              loaded.current.applied = 0
+              handledAligns.current.clear()
+              alignResults.current.clear()
+            }
           }
         }
         if (loaded.current.importCallId !== undefined

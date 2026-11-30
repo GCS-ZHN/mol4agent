@@ -91,6 +91,36 @@ const png = await viewer.capture({ width: 1024, height: 768 })
 viewer.dispose()
 ```
 
+### Biological assemblies
+
+A PDB/mmCIF file may declare several biological assemblies. `MolLoadOptions`
+selects what to build:
+
+```ts
+interface MolLoadOptions {
+  preset?: string
+  id?: string
+  model?: number
+  assembly?: 'first' | 'all' | string
+}
+```
+
+| Value | Meaning |
+|---|---|
+| `'first'` (default) | Build the first assembly the file declares, matching Mol*'s default. A file without assembly metadata builds its model. |
+| `'all'` | Build every chain in the file model (the asymmetric unit). This is the safe way to keep a chain that the first assembly leaves out. |
+| any other string | Build the declared assembly with that id. An unknown id fails with `LOAD_FAILED` instead of Mol*'s silent fallback to the model. |
+
+`model` is the zero-based initial trajectory frame (default `0`).
+`LoadedStructure.assembly` reports the id that was built, or `model` for the
+whole file; it is absent for a `.molx` restore, which carries no assembly
+metadata. `summarizeStructure()` lists the declared ids in
+`StructureSummary.assemblies`, so an adapter can validate a choice before
+loading. Pass `assembly` at load time, or switch an already-loaded structure
+with the replayable [`assembly` command](#commands); the latter updates the
+structure in place and keeps its id, scene neighbours, representations, and
+alignment transform.
+
 `createMolViewer` waits up to 3 s for the container to get a non-zero box, mounts
 the official Mol* UI, and follows later resizes. It injects Mol*'s light/dark
 stylesheet once per viewer and removes it on `dispose()`.
@@ -107,8 +137,8 @@ stylesheet once per viewer and removes it on `dispose()`.
 
 | Method | Signature | Meaning |
 |---|---|---|
-| `load` | `(data: StructureData, options?: { preset?: string; id?: string; model?: number }) => Promise<StructureSummary>` | Replace the displayed scene. Clears previous structures, components, and measurements. Text formats passed as bytes are UTF-8 decoded; `binary` is respected. `preset` defaults to `default`; built-ins are `default`, `auto`, `illustrative`, `atomic-detail`, `polymer-and-ligand`, or an adapter-registered preset name. `id` defaults to `structure`; `model` is the zero-based initial model/frame. |
-| `addStructure` | `(data: StructureData, options?: { preset?: string; id?: string; model?: number }) => Promise<LoadedStructure>` | Add another structure without clearing the scene. The id must be unique; when omitted it becomes `structure-2`, `structure-3`, ... |
+| `load` | `(data: StructureData, options?: MolLoadOptions) => Promise<StructureSummary>` | Replace the displayed scene. Clears previous structures, components, and measurements. Text formats passed as bytes are UTF-8 decoded; `binary` is respected. `preset` defaults to `default`; built-ins are `default`, `auto`, `illustrative`, `atomic-detail`, `polymer-and-ligand`, or an adapter-registered preset name. `id` defaults to `structure`; `model` is the zero-based initial model/frame; `assembly` selects the biological assembly (see below). |
+| `addStructure` | `(data: StructureData, options?: MolLoadOptions) => Promise<LoadedStructure>` | Add another structure without clearing the scene. The id must be unique; when omitted it becomes `structure-2`, `structure-3`, ... `model` and `assembly` work as for `load`. |
 | `removeStructure` | `(id: string) => Promise<void>` | Remove one structure and its components |
 | `setModel` | `(structureId: string, model: number) => Promise<ModelPosition>` | Switch one structure to a zero-based model/frame; representations, colours, camera, and the rest of the scene stay intact. See [Models and frames](#models-and-frames). |
 | `listStructures` | `() => readonly LoadedStructure[]` | Structures in the scene, in load order |
@@ -134,7 +164,7 @@ stylesheet once per viewer and removes it on `dispose()`.
   structures: number,       // Mol* structure hierarchy entries
   components: number,
   representations: number,
-  atoms: number,            // sum of every loaded structure's summary
+  atoms: number,            // atoms in the built Mol* hierarchy, not the file summary
 }
 ```
 
@@ -182,6 +212,8 @@ can be stored in a session log, then replayed after `load()`.
 | `measure` | `kind: 'distance' \| 'angle' \| 'dihedral'`, `targets` 2/3/4 | Add a measurement |
 | `label` | `target`, optional `text` | Add a 3D label |
 | `align` | `reference`, `target`, optional `method`, `referenceChain`, `targetChain` | Superpose target onto reference; `method` is `tm-align` (default) or `sequence` |
+| `model` | `structureId`, `model` | Switch one structure to a zero-based trajectory model/frame; representations, colours, camera, and the rest of the scene stay intact |
+| `assembly` | `structureId`, `assembly` | Rebuild one structure with `first`, `all`, or a declared assembly id in place; the id, neighbours, representations, and alignment transform are preserved |
 | `remove-structure` | `structureId` | Remove one structure from the scene |
 | `visibility` | `structureId`, `visible` | Show/hide one structure without removing it |
 
@@ -201,6 +233,7 @@ Examples:
 ] }
 { op: 'label', target: { kind: 'ligand' }, text: 'ATP' }
 { op: 'align', reference: 'structure', target: 'target', method: 'tm-align', referenceChain: 'A', targetChain: 'A' }
+{ op: 'assembly', structureId: 'structure', assembly: '2' }
 { op: 'visibility', structureId: 'target', visible: false }
 { op: 'remove-structure', structureId: 'target' }
 ```
@@ -342,9 +375,19 @@ const selected = viewer.inspect({ target: { kind: 'selection' }, detail: 'residu
 
 `InspectResult` fields: `target`, `detail`, `atoms`, `residues`, `chains`,
 `models`, `model?`, `modelCount?`, `secondaryStructureCounts?`, `counts`,
-`residueRows?`, `styles`, `appearance?`, `selection?`, `focus?`, `truncated`.
-Residue rows also carry `secondaryStructure?` for polymer residues. `counts` is always present and always complete: it
-answers "how many waters / Cys / ligands" in the default call.
+`residueRows?`, `styles`, `appearance?`, `selection?`, `focus?`, `notLoaded?`,
+`truncated`. Residue rows also carry `secondaryStructure?` for polymer residues.
+`counts` is always present and always complete: it answers "how many waters /
+Cys / ligands" in the default call, and its rows sum to the same loaded
+hierarchy that `atoms` counts.
+
+`notLoaded` explains file content that the built hierarchy does not contain. It
+is populated for a whole-structure view when the loaded assembly left chains
+out, and for a selector that names a chain or component present in the file
+model but absent from the scene (`chains`, `compIds`, `structures` with the
+loaded `assembly`, and a model-facing `message`). A zero-atom chain result with
+`notLoaded` therefore means "the assembly did not load it", not "the file has
+no such chain"; reload with `assembly: 'all'` or the declared id to include it.
 
 Rows carry structure identity (`chain`, `seqId` = auth numbering, `labelSeqId`,
 `compId`, `kind`) and the drawn centre (`x`, `y`, `z`). Atom rows add `name`,
@@ -473,6 +516,7 @@ const summary = summarizeStructure({ data: pdbText, format: 'pdb', label: '1atp.
   modelCount: number
   chains: { id, kind, atoms, residues, compIds }[]
   ligands: { compId, count }[]
+  assemblies: { id, details?, oligomeric?, chains }[]
   complete: boolean   // false only for a viewer fallback summary; summarizeStructure throws for BCIF
 }
 ```

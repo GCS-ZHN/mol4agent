@@ -22,7 +22,7 @@ export {
 } from './measure.ts'
 export type { Point } from './measure.ts'
 export { createMolViewer } from './viewer.ts'
-export type { MolViewer, MolViewerOptions } from './viewer.ts'
+export type { MolLoadOptions, MolViewer, MolViewerOptions } from './viewer.ts'
 export type { ModelPosition } from './model.ts'
 export { compileSelector, describeSelector, selectorExpression, selectorSchema } from './select.ts'
 export type { CompiledSelector } from './select.ts'

@@ -28,6 +28,15 @@ export function decodeInspectPayload(encoded: string): MolInspectAnswer | undefi
       // is a bad delivery, not a reason to throw inside a tool call.
       const result = candidate.result as Partial<InspectResult>
       if (!Array.isArray(result.styles) || !Array.isArray(result.counts)) return undefined
+      if (result.notLoaded !== undefined) {
+        const notLoaded = result.notLoaded as { message?: unknown; chains?: unknown; compIds?: unknown } | null
+        if (typeof notLoaded !== 'object' || notLoaded === null
+          || typeof notLoaded.message !== 'string'
+          || !Array.isArray(notLoaded.chains)
+          || !Array.isArray(notLoaded.compIds)) {
+          return undefined
+        }
+      }
       return { ok: true, result: result as InspectResult }
     }
     if (candidate.ok === false) {
