@@ -46,7 +46,7 @@ await writeFile(marketplaceFile, `${JSON.stringify({
 
 await rm(pluginRoot, { recursive: true, force: true })
 await mkdir(pluginRoot, { recursive: true })
-for (const entry of ['lib', 'skills', '.codex-plugin', 'icon.svg', 'README.md', 'README_zh.md']) {
+for (const entry of ['lib', 'skills', '.codex-plugin', 'icon.svg', 'README.md', 'README_zh.md', 'LICENSE']) {
   await cp(join(packageRoot, entry), join(pluginRoot, entry), { recursive: true })
 }
 

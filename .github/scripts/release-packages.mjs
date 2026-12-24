@@ -35,7 +35,7 @@ const chatgpt = {
   target: 'plugin-dist',
 }
 
-const entries = ['lib', 'skills', '.codex-plugin', '.mcp.json', 'icon.svg', 'README.md', 'README_zh.md']
+const entries = ['lib', 'skills', '.codex-plugin', '.mcp.json', 'icon.svg', 'README.md', 'README_zh.md', 'LICENSE']
 
 function readJson(path) {
   return JSON.parse(readFileSync(join(root, path), 'utf8'))

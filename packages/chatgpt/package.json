@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "description": "ChatGPT/Codex plugin: an MCP App molecular viewer with agent-operable mol_* tools.",
-  "license": "MIT",
+  "license": "SEE LICENSE IN LICENSE",
   "bin": {
     "mol4agent-mcp": "./lib/server.js"
   },
