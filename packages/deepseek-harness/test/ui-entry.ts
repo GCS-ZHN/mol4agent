@@ -22,7 +22,7 @@ const scene = {
   format: 'pdb',
   label: '7czd.pdb',
   structures: [
-    { id: 'structure', path: PATH, format: 'pdb', label: '7czd.pdb' },
+    { id: 'structure', path: PATH, format: 'pdb', label: '7czd.pdb', assembly: 'all' },
     { id: 'target', path: TARGET_PATH, format: 'pdb', label: '4zqk.pdb' },
   ],
   commands: [
@@ -59,7 +59,7 @@ const projection = {
     'inspect-test': {
       callId: 'inspect-test',
       path: PATH,
-      target: { kind: 'chain', chain: 'B', structureId: 'structure' },
+      target: { kind: 'chain', chain: 'C', structureId: 'structure' },
       detail: 'summary',
     },
   },

@@ -71,6 +71,33 @@ export const ALIGNMENT_METHODS = ['tm-align', 'sequence'] as const
 export type AlignmentMethod = (typeof ALIGNMENT_METHODS)[number]
 
 /**
+ * How to choose the biological assembly to build when loading a structure.
+ *
+ * - `first`: the first assembly the file declares, matching Mol*'s default; a
+ *   file without assembly metadata loads its model.
+ * - `all`: every chain in the file's model (the asymmetric unit). This never
+ *   expands symmetry copies; it is the safe way to keep a chain that an
+ *   assembly selection would leave out.
+ * - any other value: a declared assembly id from {@link AssemblySummary.id}.
+ */
+export const ASSEMBLY_KEYWORDS = ['first', 'all'] as const
+
+export type AssemblyKeyword = (typeof ASSEMBLY_KEYWORDS)[number]
+
+export type AssemblySelection = AssemblyKeyword | (string & {})
+
+/** Default assembly choice: preserve Mol*'s first-assembly behavior. */
+export const DEFAULT_ASSEMBLY: AssemblySelection = 'first'
+
+export function isAssemblyKeyword(value: unknown): value is AssemblyKeyword {
+  return typeof value === 'string' && (ASSEMBLY_KEYWORDS as readonly string[]).includes(value)
+}
+
+export function isAssemblySelection(value: unknown): value is AssemblySelection {
+  return typeof value === 'string' && value.trim() !== ''
+}
+
+/**
  * Stable identifier for one structure in a viewer scene.
  *
  * IDs are deliberately URL/JSON friendly so they can travel through every
@@ -322,6 +349,33 @@ export interface InspectSelection {
   readonly groups?: readonly InspectSelectionGroup[]
 }
 
+/** One structure whose file declares content the loaded scene does not contain. */
+export interface InspectStructureInfo {
+  readonly id: string
+  readonly label?: string
+  /** Assembly the scene built for this structure: an id, or `model` for the whole file. */
+  readonly assembly?: string
+}
+
+/**
+ * Content the file declares but the built hierarchy does not contain.
+ *
+ * A zero-atom result for a chain that was never loaded is indistinguishable
+ * from a selector that legitimately matches nothing. This field makes the
+ * difference explicit: it is populated from the file's model hierarchy, while
+ * the totals above describe only what is actually loaded.
+ */
+export interface InspectNotLoaded {
+  /** Chain ids present in the file model but absent from the inspected target. */
+  readonly chains: readonly string[]
+  /** Component ids present in the file model but absent from the inspected target. */
+  readonly compIds: readonly string[]
+  /** Structures that declare the missing content, with the assembly the scene built. */
+  readonly structures: readonly InspectStructureInfo[]
+  /** Model-facing explanation with a next step. */
+  readonly message: string
+}
+
 /** Result of one {@link InspectRequest}. */
 export interface InspectResult {
   /** What was inspected, e.g. `whole structure` or `residue E71`. */
@@ -354,6 +408,13 @@ export interface InspectResult {
   readonly selection?: InspectSelection
   /** Live focus totals, when the viewer has a focused location. */
   readonly focus?: InspectSelection
+  /**
+   * Content declared by the file but absent from the loaded hierarchy.
+   *
+   * Present when an assembly/default load left chains or components out, so a
+   * zeroed selector is not mistaken for an empty file region.
+   */
+  readonly notLoaded?: InspectNotLoaded
   /** True when the row budget dropped rows; counts and totals stay complete. */
   readonly truncated: boolean
 }
@@ -420,6 +481,12 @@ export type MolCommand =
     /** Zero-based trajectory/model index. */
     readonly model: number
   }
+  | {
+    readonly op: 'assembly'
+    readonly structureId: string
+    /** `first`, `all`, or a declared assembly id. */
+    readonly assembly: AssemblySelection
+  }
 
 export type Mol4AgentErrorCode =
   | 'INVALID_COMMAND'
@@ -474,6 +541,18 @@ export interface ChainSummary {
   readonly compIds: readonly string[]
 }
 
+/** One biological assembly declared by the file. */
+export interface AssemblySummary {
+  /** Assembly id from `REMARK 350 BIOMOLECULE:` or `_pdbx_struct_assembly.id`. */
+  readonly id: string
+  /** Author/software description, e.g. `AUTHOR DETERMINED BIOLOGICAL UNIT: DIMERIC`. */
+  readonly details?: string
+  /** Oligomeric description from mmCIF, e.g. `dimeric`. */
+  readonly oligomeric?: string
+  /** Chains the assembly applies to, as declared by the file. */
+  readonly chains: readonly string[]
+}
+
 /** Format-agnostic description of a structure, produced before or after loading. */
 export interface StructureSummary {
   readonly format: MolFormat
@@ -484,6 +563,12 @@ export interface StructureSummary {
   readonly modelCount: number
   readonly chains: readonly ChainSummary[]
   readonly ligands: readonly { readonly compId: string; readonly count: number }[]
+  /**
+   * Biological assemblies the file declares. Empty when the file has none (or
+   * the format does not carry assembly metadata). Optional for hand-built
+   * summaries and older adapters; `summarizeStructure` always sets it.
+   */
+  readonly assemblies?: readonly AssemblySummary[]
   /** False when the adapter's format can be rendered but not summarized from bytes (e.g. BCIF). */
   readonly complete: boolean
 }
@@ -494,6 +579,12 @@ export interface LoadedStructure {
   readonly label?: string
   readonly format: MolFormat
   readonly summary: StructureSummary
+  /**
+   * Assembly the scene built: a declared assembly id, or `model` for every
+   * chain in the file. Absent for a structure restored from a `.molx` session,
+   * which carries no assembly metadata.
+   */
+  readonly assembly?: string
 }
 
 /** What one native Mol* `.molx` import restored into the viewer. */
@@ -573,6 +664,8 @@ const COMMAND_OPS = new Set<MolCommand['op']>([
   'remove-structure',
   'visibility',
   'align',
+  'model',
+  'assembly',
 ])
 
 export function isMolFormat(value: unknown): value is MolFormat {

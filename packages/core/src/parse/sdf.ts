@@ -39,6 +39,7 @@ export function summarizeSdf(text: string, format: MolFormat, label?: string): S
     modelCount: Math.max(1, records.length),
     chains,
     ligands,
+    assemblies: [],
     complete: true,
   }
 }

@@ -4,7 +4,14 @@
  *
  * @module @gcszhn/mol4agent-deepseekharness/state
  */
-import { isStructureId, type MolCommand, type MolFormat, type StructureSelector, type TmScoreResult } from '@gcszhn/mol4agent-core/protocol'
+import {
+  isStructureId,
+  type AssemblySelection,
+  type MolCommand,
+  type MolFormat,
+  type StructureSelector,
+  type TmScoreResult,
+} from '@gcszhn/mol4agent-core/protocol'
 import type {
   InspectDetail,
   InspectResult,
@@ -21,6 +28,8 @@ export interface MolSceneStructure {
   readonly path: string
   readonly format: MolFormat
   readonly label: string
+  /** Biological assembly requested at load time (`first`, `all`, or a declared id). */
+  readonly assembly?: AssemblySelection
   /** Tool call that created this entry; used by Host validation to recognize its own fold. */
   readonly callId?: string
 }

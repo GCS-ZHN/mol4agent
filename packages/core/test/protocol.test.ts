@@ -28,6 +28,8 @@ test('format and preset tables stay closed', () => {
 test('command and structure guards reject malformed input', () => {
   assert.equal(isMolCommandOp('represent'), true)
   assert.equal(isMolCommandOp('align'), true)
+  assert.equal(isMolCommandOp('model'), true)
+  assert.equal(isMolCommandOp('assembly'), true)
   assert.equal(isMolCommandOp('remove-structure'), true)
   assert.equal(isMolCommandOp('add-structure'), false)
   assert.equal(isMolCommandOp('load'), false)

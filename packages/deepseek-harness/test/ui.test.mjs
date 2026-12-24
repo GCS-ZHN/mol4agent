@@ -224,8 +224,11 @@ test('renders two structures, aligns them, and reports a capture', { timeout: 15
   assert.ok(tmScoreResult.answer.result.alignedLength > 50, JSON.stringify(tmScoreResult.answer))
   assert.ok(inspectResult !== null, 'the body never delivered an inspection')
   assert.equal(inspectResult.answer.ok, true, JSON.stringify(inspectResult.answer))
-  assert.equal(inspectResult.answer.result.target, 'chain B [structure]')
-  assert.ok(inspectResult.answer.result.residues > 100, JSON.stringify(inspectResult.answer))
+  assert.equal(inspectResult.answer.result.target, 'chain C [structure]')
+  // The projection asked for assembly "all", so 7CZD chain C is in the scene.
+  assert.equal(inspectResult.answer.result.atoms, 1029, JSON.stringify(inspectResult.answer))
+  assert.equal(inspectResult.answer.result.residues, 245, JSON.stringify(inspectResult.answer))
+  assert.equal(inspectResult.answer.result.notLoaded, undefined, JSON.stringify(inspectResult.answer))
 
   const png = Buffer.from(captured.png, 'base64')
   await writeFile(capturePath, png)

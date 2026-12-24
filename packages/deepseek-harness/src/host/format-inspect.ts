@@ -108,6 +108,8 @@ export function formatInspectResult(result: InspectResult): string {
   }
   if (result.selection !== undefined) lines.push(selectionLine('selection', result.selection))
   if (result.focus !== undefined) lines.push(selectionLine('focus', result.focus))
+  // File content the built assembly left out is not an empty selection.
+  if (result.notLoaded !== undefined) lines.push(`not loaded: ${result.notLoaded.message}`)
 
   lines.push('counts:')
   if (result.counts.length === 0) lines.push('- none')
