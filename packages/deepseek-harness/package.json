@@ -3,6 +3,7 @@
   "version": "0.5.0",
   "type": "module",
   "description": "DeepSeek Harness adapter: molecular document preview, agent-driven viewer commands, and PNG capture.",
+  "license": "SEE LICENSE IN LICENSE",
   "exports": {
     ".": "./lib/host.js",
     "./client": "./lib/client.js",
