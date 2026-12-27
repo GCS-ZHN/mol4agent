@@ -35,6 +35,76 @@ test('summarizes the real fixtures with stable counts', () => {
   assert.equal(aspirin.residueCount, 1)
 })
 
+test('reads biological assemblies from REMARK 350 and mmCIF assembly tables', () => {
+  const czd = summarizeStructure({ data: fixture('7czd.pdb'), format: 'pdb', label: '7czd.pdb' })
+  assert.deepEqual(czd.assemblies, [
+    {
+      id: '1',
+      details: 'AUTHOR DETERMINED BIOLOGICAL UNIT: DIMERIC',
+      chains: ['A', 'B'],
+    },
+    {
+      id: '2',
+      details: 'AUTHOR DETERMINED BIOLOGICAL UNIT: DIMERIC',
+      chains: ['C', 'D'],
+    },
+  ])
+
+  const crnCif = summarizeStructure({ data: fixture('1crn.cif'), format: 'mmcif', label: '1crn.cif' })
+  assert.deepEqual(crnCif.assemblies, [
+    {
+      id: '1',
+      details: 'author_defined_assembly',
+      oligomeric: 'monomeric',
+      chains: ['A'],
+    },
+  ])
+})
+
+test('reads mmCIF assembly loops with multiple assemblies and chain lists', () => {
+  const cif = [
+    'data_test',
+    '#',
+    'loop_',
+    '_pdbx_struct_assembly.id',
+    '_pdbx_struct_assembly.details',
+    '_pdbx_struct_assembly.oligomeric_details',
+    '1 author_defined_assembly dimeric',
+    '2 software_defined_assembly trimeric',
+    '#',
+    'loop_',
+    '_pdbx_struct_assembly_gen.assembly_id',
+    '_pdbx_struct_assembly_gen.oper_expression',
+    '_pdbx_struct_assembly_gen.asym_id_list',
+    '1 1 A,B',
+    '2 1 C',
+    '2 1 D,E',
+    '#',
+    'loop_',
+    '_atom_site.group_PDB',
+    '_atom_site.label_comp_id',
+    '_atom_site.auth_asym_id',
+    '_atom_site.auth_seq_id',
+    'ATOM ALA A 1',
+    '#',
+  ].join('\n')
+  const summary = summarizeStructure({ data: cif, format: 'mmcif' })
+  assert.deepEqual(summary.assemblies, [
+    {
+      id: '1',
+      details: 'author_defined_assembly',
+      oligomeric: 'dimeric',
+      chains: ['A', 'B'],
+    },
+    {
+      id: '2',
+      details: 'software_defined_assembly',
+      oligomeric: 'trimeric',
+      chains: ['C', 'D', 'E'],
+    },
+  ])
+})
+
 test('counts distinct models in multi-model PDB and mmCIF', () => {
   const atom = 'ATOM      1  CA  ALA A   1       0.000   0.000   0.000  1.00  0.00           C'
   const pdb = `MODEL        1\n${atom}\nENDMDL\nMODEL        3\n${atom}\nENDMDL\n`

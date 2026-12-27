@@ -15,6 +15,7 @@ import {
   type InspectCount,
   type InspectDetail,
   type InspectKind,
+  type InspectNotLoaded,
   type InspectResidue,
   type InspectResult,
   type InspectSelection,
@@ -51,6 +52,7 @@ export interface InspectInput {
   readonly appearance?: InspectAppearance
   readonly selection?: InspectSelection
   readonly focus?: InspectSelection
+  readonly notLoaded?: InspectNotLoaded
   readonly limit?: number
 }
 
@@ -210,6 +212,7 @@ export function buildInspectResult(input: InspectInput): InspectResult {
     ...(input.appearance === undefined ? {} : { appearance: input.appearance }),
     ...(input.selection === undefined ? {} : { selection: input.selection }),
     ...(input.focus === undefined ? {} : { focus: input.focus }),
+    ...(input.notLoaded === undefined ? {} : { notLoaded: input.notLoaded }),
     truncated: rows !== undefined && ordered.length > rows.length,
   }
 }

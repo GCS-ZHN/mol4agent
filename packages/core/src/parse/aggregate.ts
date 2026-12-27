@@ -6,7 +6,7 @@
  *
  * @module @gcszhn/mol4agent-core/parse/aggregate
  */
-import type { ChainSummary, MolFormat, StructureSummary } from '../protocol.ts'
+import type { AssemblySummary, ChainSummary, MolFormat, StructureSummary } from '../protocol.ts'
 
 export interface AtomRow {
   readonly record: 'atom' | 'hetatm'
@@ -32,6 +32,7 @@ export class SummaryBuilder {
   private atomCount = 0
   private modelCount = 1
   private title: string | undefined
+  private assemblies: AssemblySummary[] = []
   private readonly chains = new Map<string, ChainBucket>()
   private readonly ligandResidues = new Map<string, Set<string>>()
 
@@ -68,6 +69,14 @@ export class SummaryBuilder {
     if (count > 0) this.modelCount = count
   }
 
+  /** Record the assemblies the format declared; callers pass them in file order. */
+  setAssemblies(assemblies: readonly AssemblySummary[]): void {
+    this.assemblies = assemblies.map(assembly => ({
+      ...assembly,
+      chains: [...assembly.chains],
+    }))
+  }
+
   finish(format: MolFormat, label?: string): StructureSummary {
     const chains: ChainSummary[] = []
     let residues = 0
@@ -94,6 +103,7 @@ export class SummaryBuilder {
       modelCount: this.modelCount,
       chains,
       ligands,
+      assemblies: this.assemblies,
       complete: true,
     }
   }

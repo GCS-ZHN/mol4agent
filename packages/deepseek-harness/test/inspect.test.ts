@@ -81,6 +81,11 @@ test('rejects unusable inspect payloads without throwing', () => {
   }, 'a failure without a message still resolves the tool call')
   assert.equal(decodeInspectPayload(encode({ ok: true })), undefined, 'missing result')
   assert.equal(decodeInspectPayload(encode([1, 2, 3])), undefined)
+  assert.equal(
+    decodeInspectPayload(encode({ ok: true, result: { ...result, notLoaded: { chains: [] } } })),
+    undefined,
+    'a malformed notLoaded block is a bad delivery',
+  )
 })
 
 test('caps the decompressed payload', () => {
@@ -102,6 +107,29 @@ test('formats counts, styles, and live selections', () => {
   assert.match(text, /appearance: base #1b9e77 -> visible #22bb5b/u)
   assert.match(text, /overlays:\n- selection #33ff1a strength 0\.3/u)
   assert.match(text, /<\/inspect>/u)
+})
+
+test('surfaces content the loaded assembly left out', () => {
+  const text = formatInspectResult({
+    ...result,
+    target: 'chain C',
+    atoms: 0,
+    residues: 0,
+    chains: 0,
+    counts: [],
+    styles: [],
+    appearance: undefined,
+    selection: undefined,
+    notLoaded: {
+      chains: ['C'],
+      compIds: [],
+      structures: [{ id: 'structure', label: '7czd.pdb', assembly: '1' }],
+      message: 'chain C is declared in 7czd.pdb but not in the loaded scene (loaded assembly 1); '
+        + 'use assembly "all" or the declared assembly id that contains it when opening the file.',
+    },
+  })
+  assert.match(text, /not loaded: chain C is declared in 7czd\.pdb/u)
+  assert.match(text, /assembly "all"/u)
 })
 
 test('formats residue and atom rows with coordinates and truncation', () => {

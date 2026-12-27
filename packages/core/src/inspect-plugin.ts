@@ -24,11 +24,13 @@ import { modelPositionOf } from './model.ts'
 import {
   Mol4AgentError,
   type InspectAppearance,
+  type InspectNotLoaded,
   type InspectOverlay,
   type InspectRequest,
   type InspectResult,
   type InspectSelection,
   type InspectSelectionGroup,
+  type InspectStructureInfo,
   type InspectStyle,
   type InspectTarget,
 } from './protocol.ts'
@@ -40,6 +42,26 @@ interface ResolvedTarget {
   readonly loci: readonly StructureElement.Loci[]
   /** Structures that contribute to this target, for style matching. */
   readonly structures: readonly Structure[]
+}
+
+/**
+ * Scene metadata for one loaded structure.
+ *
+ * `structure` is the effective (possibly aligned) Mol* object; `assembly` is
+ * what the scene built (`model` for the whole file), so an empty selector can
+ * explain itself without re-reading the file.
+ */
+export interface InspectSceneEntry {
+  readonly id: string
+  readonly label?: string
+  readonly assembly?: string
+  readonly structure?: Structure
+}
+
+/** Shared context for one inspection from a viewer scene. */
+export interface InspectOptions {
+  readonly structuresFor?: StructuresFor
+  readonly entries?: readonly InspectSceneEntry[]
 }
 
 /** Structure identity of one residue, independent of which representation draws it. */
@@ -91,11 +113,11 @@ type StructuresFor = (structureId: string) => Structure[]
 function targetLocations(
   plugin: PluginContext,
   target: InspectTarget,
-  structuresFor?: StructuresFor,
+  options: InspectOptions,
 ): ResolvedTarget {
   const scoped = target.kind !== 'selection' && target.kind !== 'focus' && target.structureId !== undefined
-  const structures = scoped && structuresFor !== undefined
-    ? structuresFor(target.structureId!)
+  const structures = scoped && options.structuresFor !== undefined
+    ? options.structuresFor(target.structureId!)
     : loadedStructures(plugin)
   if (structures.length === 0) throw new Mol4AgentError('NO_STRUCTURE', 'no structure is loaded')
   if (target.kind === 'selection') {
@@ -392,6 +414,151 @@ function appearanceOf(styles: readonly InspectStyle[]): InspectAppearance {
   return { overlays: [] }
 }
 
+/** Chain ids the file's model contains, independent of the built assembly. */
+function modelChainIds(structure: Structure): Set<string> {
+  const ids = new Set<string>()
+  try {
+    for (const model of structure.models) {
+      const chains = model.atomicHierarchy.chains
+      for (let index = 0; index < chains._rowCount; index += 1) {
+        const id = chains.auth_asym_id.value(index)
+        if (id !== '') ids.add(id)
+      }
+    }
+  } catch {
+    // A coarse/non-atomic model has no chain hierarchy to compare against.
+  }
+  return ids
+}
+
+/** Component ids the file's model contains, independent of the built assembly. */
+function modelCompIds(structure: Structure): Set<string> {
+  const ids = new Set<string>()
+  try {
+    for (const model of structure.models) {
+      const atoms = model.atomicHierarchy.atoms
+      for (let index = 0; index < atoms._rowCount; index += 1) {
+        const id = atoms.label_comp_id.value(index)
+        if (id !== '') ids.add(id)
+      }
+    }
+  } catch {
+    // A coarse/non-atomic model has no atom hierarchy to compare against.
+  }
+  return ids
+}
+
+interface RequestedContent {
+  readonly chains: readonly string[]
+  readonly compIds: readonly string[]
+}
+
+/** Chain/component ids a selector names directly, when it names them at all. */
+function requestedContentOf(target: InspectTarget | undefined): RequestedContent {
+  if (target === undefined) return { chains: [], compIds: [] }
+  switch (target.kind) {
+    case 'chain':
+      return { chains: [target.chain], compIds: [] }
+    case 'residue':
+    case 'residues':
+      return { chains: target.chain === undefined ? [] : [target.chain], compIds: [] }
+    case 'comp':
+      return { chains: [], compIds: [target.compId] }
+    case 'schema': {
+      const chains = [target.schema.auth_asym_id, target.schema.label_asym_id]
+        .filter((id): id is string => typeof id === 'string' && id !== '')
+      const compIds = [target.schema.label_comp_id, target.schema.auth_comp_id]
+        .filter((id): id is string => typeof id === 'string' && id !== '')
+      return { chains: [...new Set(chains)], compIds: [...new Set(compIds)] }
+    }
+    default:
+      return { chains: [], compIds: [] }
+  }
+}
+
+/**
+ * Explain file content that the built hierarchy does not contain.
+ *
+ * The totals describe what is loaded; this compares them with the file model
+ * behind each loaded structure. A selector that names a chain the assembly
+ * left out then says so instead of looking like an empty file region.
+ */
+function notLoadedOf(
+  request: InspectRequest,
+  target: ResolvedTarget,
+  extracted: { readonly chains: readonly string[]; readonly records: readonly ResidueRecord[] },
+  entries: readonly InspectSceneEntry[],
+): InspectNotLoaded | undefined {
+  const targetKind = request.target?.kind
+  if (targetKind === 'selection' || targetKind === 'focus') return undefined
+  const requested = requestedContentOf(request.target)
+  const whole = request.target === undefined || targetKind === 'all'
+  const empty = extracted.records.length === 0
+  if (requested.chains.length === 0 && requested.compIds.length === 0 && !whole && !empty) return undefined
+
+  const modelChains = new Set<string>()
+  for (const structure of target.structures) {
+    for (const chain of modelChainIds(structure)) modelChains.add(chain)
+  }
+  const loadedChains = new Set(extracted.chains)
+  const missingChains: string[] = []
+  if (requested.chains.length > 0) {
+    for (const chain of requested.chains) {
+      if (modelChains.has(chain) && !loadedChains.has(chain)) missingChains.push(chain)
+    }
+  } else if (whole || empty) {
+    for (const chain of modelChains) {
+      if (!loadedChains.has(chain)) missingChains.push(chain)
+    }
+  }
+
+  const missingComps: string[] = []
+  if (requested.compIds.length > 0) {
+    const modelComps = new Set<string>()
+    for (const structure of target.structures) {
+      for (const compId of modelCompIds(structure)) modelComps.add(compId)
+    }
+    const loadedComps = new Set(extracted.records.map(record => record.compId))
+    for (const compId of requested.compIds) {
+      if (modelComps.has(compId) && !loadedComps.has(compId)) missingComps.push(compId)
+    }
+  }
+  if (missingChains.length === 0 && missingComps.length === 0) return undefined
+
+  const targetStructures = new Set(target.structures)
+  const relevant = entries.filter(entry =>
+    entry.structure !== undefined ? targetStructures.has(entry.structure) : false)
+  const structures: InspectStructureInfo[] = relevant.map(entry => ({
+    id: entry.id,
+    ...(entry.label === undefined ? {} : { label: entry.label }),
+    ...(entry.assembly === undefined ? {} : { assembly: entry.assembly }),
+  }))
+  const labels = [...new Set(relevant.map(entry => entry.label ?? entry.id))]
+  const where = labels.length === 0 ? 'the file' : labels.join(', ')
+  const assemblies = [...new Set(relevant
+    .map(entry => entry.assembly)
+    .filter((assembly): assembly is string => assembly !== undefined))]
+  const assemblyText = assemblies.length === 0
+    ? ''
+    : ` (loaded ${assemblies.map(assembly => assembly === 'model' ? 'the whole model' : `assembly ${assembly}`).join(', ')})`
+  const missing: string[] = []
+  if (missingChains.length > 0) {
+    missing.push(`${missingChains.length === 1 ? 'chain' : 'chains'} ${missingChains.join(', ')}`)
+  }
+  if (missingComps.length > 0) {
+    missing.push(`${missingComps.length === 1 ? 'component' : 'components'} ${missingComps.join(', ')}`)
+  }
+  const singular = missingChains.length + missingComps.length === 1
+  const message = `${missing.join(' and ')} ${singular ? 'is' : 'are'} declared in ${where} but not in the loaded scene${assemblyText}; `
+    + 'use assembly "all" or the declared assembly id that contains it when opening the file.'
+  return {
+    chains: missingChains,
+    compIds: missingComps,
+    structures,
+    message,
+  }
+}
+
 /**
  * Inspect the loaded structure and the way the viewer draws it.
  *
@@ -401,9 +568,9 @@ function appearanceOf(styles: readonly InspectStyle[]): InspectAppearance {
 export function inspectViewer(
   plugin: PluginContext,
   request: InspectRequest = {},
-  structuresFor?: StructuresFor,
+  options: InspectOptions = {},
 ): InspectResult {
-  const target = targetLocations(plugin, request.target ?? { kind: 'all' }, structuresFor)
+  const target = targetLocations(plugin, request.target ?? { kind: 'all' }, options)
   const detail = request.detail ?? 'summary'
   // Resolving the target is what makes the totals describe the requested
   // scope; the style probe additionally needs residue identity.
@@ -424,6 +591,7 @@ export function inspectViewer(
   const position = structureRef === undefined
     ? undefined
     : modelPositionOf(plugin, structureRef.cell.transform.ref)
+  const notLoaded = notLoadedOf(request, target, extracted, options.entries ?? [])
   return buildInspectResult({
     target: target.label,
     detail,
@@ -436,6 +604,7 @@ export function inspectViewer(
     ...(extracted.records.length === 0 ? {} : { appearance: appearanceOf(styles) }),
     ...(selection === undefined ? {} : { selection }),
     ...(focus === undefined ? {} : { focus }),
+    ...(notLoaded === undefined ? {} : { notLoaded }),
     ...(request.limit === undefined ? {} : { limit: request.limit }),
   })
 }

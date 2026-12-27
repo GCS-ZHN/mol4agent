@@ -1,5 +1,5 @@
-/** Minimal mmCIF summary parser: reads the `_atom_site` loop only. @module @gcszhn/mol4agent-core/parse/cif */
-import type { MolFormat, StructureSummary } from '../protocol.ts'
+/** Minimal mmCIF summary parser: reads `_atom_site` and the assembly tables. @module @gcszhn/mol4agent-core/parse/cif */
+import type { AssemblySummary, MolFormat, StructureSummary } from '../protocol.ts'
 import { SummaryBuilder } from './aggregate.ts'
 
 /**
@@ -61,7 +61,136 @@ export function summarizeCif(text: string, format: MolFormat, label?: string): S
     if (models.size > 0) builder.setModelCount(models.size)
     i = cursor - 1
   }
+  builder.setAssemblies(parseCifAssemblies(lines))
   return builder.finish(format, label)
+}
+
+interface AssemblyDraft {
+  readonly id: string
+  details?: string
+  oligomeric?: string
+  readonly chains: string[]
+}
+
+/**
+ * Parse `_pdbx_struct_assembly` and `_pdbx_struct_assembly_gen`.
+ *
+ * RCSB writes these as loops, while older/minimal files (and the repository
+ * fixture) use one tag per line. Both shapes are handled; chains come from
+ * `asym_id_list`, which is a comma- or whitespace-separated list.
+ */
+export function parseCifAssemblies(lines: readonly string[]): AssemblySummary[] {
+  const byId = new Map<string, AssemblyDraft>()
+  const order: string[] = []
+  const ensure = (id: string): AssemblyDraft => {
+    const existing = byId.get(id)
+    if (existing !== undefined) return existing
+    const created: AssemblyDraft = { id, chains: [] }
+    byId.set(id, created)
+    order.push(id)
+    return created
+  }
+  const setDetails = (draft: AssemblyDraft, details: string | undefined, oligomeric: string | undefined): void => {
+    if (details !== undefined && draft.details === undefined) draft.details = details
+    if (oligomeric !== undefined && draft.oligomeric === undefined) draft.oligomeric = oligomeric
+  }
+  const addChains = (draft: AssemblyDraft, list: string | undefined): void => {
+    if (list === undefined) return
+    for (const chain of list.split(/[,\s]+/u)) {
+      const id = chain.trim()
+      if (id !== '' && !draft.chains.includes(id)) draft.chains.push(id)
+    }
+  }
+
+  let singleAssemblyId: string | undefined
+  let singleGenId: string | undefined
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i]!.trim()
+    if (line === 'loop_') {
+      let cursor = i + 1
+      const tags: string[] = []
+      while (cursor < lines.length && lines[cursor]!.trim().startsWith('_')) {
+        tags.push(lines[cursor]!.trim())
+        cursor += 1
+      }
+      const columns = new Map<string, number>()
+      for (const [index, tag] of tags.entries()) columns.set(tag, index)
+      const hasAssembly = [...columns.keys()].some(tag => tag.startsWith('_pdbx_struct_assembly.'))
+      const hasGen = [...columns.keys()].some(tag => tag.startsWith('_pdbx_struct_assembly_gen.'))
+      if (!hasAssembly && !hasGen) {
+        // Skip unrelated loops (notably `_atom_site`) without tokenizing rows.
+        for (; cursor < lines.length; cursor += 1) {
+          const row = lines[cursor]!.trim()
+          if (row === '' || row === '#' || row === 'loop_' || row.startsWith('_') || row.startsWith('data_') || row.startsWith('save_')) break
+        }
+        i = cursor - 1
+        continue
+      }
+      for (; cursor < lines.length; cursor += 1) {
+        const row = lines[cursor]!.trim()
+        if (row === '' || row === '#' || row === 'loop_' || row.startsWith('_') || row.startsWith('data_') || row.startsWith('save_')) {
+          break
+        }
+        const values = tokenize(row)
+        const value = (tag: string): string | undefined => {
+          const index = columns.get(tag)
+          return index === undefined || index >= values.length ? undefined : clean(unquote(values[index]!))
+        }
+        if (hasAssembly) {
+          const id = value('_pdbx_struct_assembly.id')
+          if (id !== undefined && id !== '') {
+            const draft = ensure(id)
+            setDetails(draft, value('_pdbx_struct_assembly.details'), value('_pdbx_struct_assembly.oligomeric_details'))
+          }
+        }
+        if (hasGen) {
+          const id = value('_pdbx_struct_assembly_gen.assembly_id')
+          if (id !== undefined && id !== '') {
+            addChains(ensure(id), value('_pdbx_struct_assembly_gen.asym_id_list'))
+          }
+        }
+      }
+      i = cursor - 1
+      continue
+    }
+    const pair = /^(_pdbx_struct_assembly(?:_gen)?\.[^\s]+)\s+(.+)$/u.exec(line)
+    if (pair === null) continue
+    const tag = pair[1]!
+    const value = clean(unquote(pair[2]!.trim()))
+    if (value === '') continue
+    if (tag === '_pdbx_struct_assembly.id') {
+      singleAssemblyId = value
+      ensure(value)
+      continue
+    }
+    if (tag.startsWith('_pdbx_struct_assembly.')) {
+      if (singleAssemblyId === undefined) continue
+      setDetails(
+        ensure(singleAssemblyId),
+        tag === '_pdbx_struct_assembly.details' ? value : undefined,
+        tag === '_pdbx_struct_assembly.oligomeric_details' ? value : undefined,
+      )
+      continue
+    }
+    if (tag === '_pdbx_struct_assembly_gen.assembly_id') {
+      singleGenId = value
+      ensure(value)
+      continue
+    }
+    if (tag === '_pdbx_struct_assembly_gen.asym_id_list' && singleGenId !== undefined) {
+      addChains(ensure(singleGenId), value)
+    }
+  }
+
+  return order.map(id => {
+    const draft = byId.get(id)!
+    return {
+      id,
+      ...(draft.details === undefined ? {} : { details: draft.details }),
+      ...(draft.oligomeric === undefined ? {} : { oligomeric: draft.oligomeric }),
+      chains: [...draft.chains],
+    }
+  })
 }
 
 function clean(value: string | undefined): string {
