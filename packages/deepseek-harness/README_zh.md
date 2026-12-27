@@ -398,7 +398,7 @@ body 不会在首帧就截图：它先等待画布完成布局、representation 
   左侧 State Tree/Home、右侧 Structure Tools）**默认关闭**
   （`showControls: false`）；点 viewport 上的滑杆按钮展开。Mol* 只在
   `showControls` 为 true 时渲染这些 region。
-- **主题**：Mol* 皮肤和画布背景跟随 DSH 的 `theme/change`。
+- **主题**：Mol* 皮肤和画布背景通过全局 `useTheme` slot hook 跟随 DSH 的主题快照。
 - **tab 作用域**：每个文档 tab 有独立 viewer、缓存和 projection scene。
   `mol_open` 返回 tab 页面 id（规范化的 `/` 分隔绝对路径）；给
   `mol_style`/`mol_select`/`mol_focus`/`mol_measure`/`mol_capture` 传 `tab`
@@ -429,7 +429,7 @@ bundle。
 
 ## 安装
 
-本包是 DSH bundle。在本仓库根目录执行：
+本包是面向 DSH 0.4.x（已在 `0.4.0-rc.1` 验证）的 DSH bundle。在本仓库根目录执行：
 
 ```sh
 cd /path/to/mol4agent
