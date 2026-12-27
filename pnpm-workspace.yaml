@@ -3,3 +3,72 @@ packages:
 allowBuilds:
   esbuild: true
   "@scarf/scarf": false
+# DSH 0.4.0-rc.1 and its Cordis dependencies were published inside pnpm's
+# release-age window when this compatibility update was prepared.
+minimumReleaseAgeExclude:
+  - '@deepseek-ai/cordis@4.3.0'
+  - '@deepseek-ai/cosmokit@1.11.0'
+  - '@deepseek-ai/dsh-agent@0.4.0-rc.1'
+  - '@deepseek-ai/dsh-api-gateway@0.4.0-rc.1'
+  - '@deepseek-ai/dsh-api-remotes@0.4.0-rc.1'
+  - '@deepseek-ai/dsh-api-workspace-files@0.4.0-rc.1'
+  - '@deepseek-ai/dsh-attachment@0.4.0-rc.1'
+  - '@deepseek-ai/dsh-brand@0.4.0-rc.1'
+  - '@deepseek-ai/dsh-client-locale@0.4.0-rc.1'
+  - '@deepseek-ai/dsh-client-resources@0.4.0-rc.1'
+  - '@deepseek-ai/dsh-client-ui-conversation@0.4.0-rc.1'
+  - '@deepseek-ai/dsh-client-ui-renderer@0.4.0-rc.1'
+  - '@deepseek-ai/dsh-client-ui-session@0.4.0-rc.1'
+  - '@deepseek-ai/dsh-client-ui-sidebar-documentpreview@0.4.0-rc.1'
+  - '@deepseek-ai/dsh-client-ui-sidebar-right@0.4.0-rc.1'
+  - '@deepseek-ai/dsh-client-ui-slots@0.4.0-rc.1'
+  - '@deepseek-ai/dsh-client-ui-theme@0.4.0-rc.1'
+  - '@deepseek-ai/dsh-commands@0.4.0-rc.1'
+  - '@deepseek-ai/dsh-deque@0.4.0-rc.1'
+  - '@deepseek-ai/dsh-error@0.4.0-rc.1'
+  - '@deepseek-ai/dsh-fs-exec-host@0.4.0-rc.1'
+  - '@deepseek-ai/dsh-fs-patch@0.4.0-rc.1'
+  - '@deepseek-ai/dsh-fs@0.4.0-rc.1'
+  - '@deepseek-ai/dsh-http-proxy@0.4.0-rc.1'
+  - '@deepseek-ai/dsh-llm@0.4.0-rc.1'
+  - '@deepseek-ai/dsh-native-command@0.4.0-rc.1'
+  - '@deepseek-ai/dsh-sandbox@0.4.0-rc.1'
+  - '@deepseek-ai/dsh-scope@0.4.0-rc.1'
+  - '@deepseek-ai/dsh-session-data@0.4.0-rc.1'
+  - '@deepseek-ai/dsh-session-projection@0.4.0-rc.1'
+  - '@deepseek-ai/dsh-session@0.4.0-rc.1'
+  - '@deepseek-ai/dsh-subprocess@0.4.0-rc.1'
+  - '@deepseek-ai/dsh-system-prompt@0.4.0-rc.1'
+  - '@deepseek-ai/dsh-timeout@0.4.0-rc.1'
+  - '@deepseek-ai/dsh-tools@0.4.0-rc.1'
+  - '@deepseek-ai/dsh-typert-protocol@0.4.0-rc.1'
+  - '@deepseek-ai/dsh-user-approval@0.4.0-rc.1'
+  - '@deepseek-ai/dsh-util-crypto@0.4.0-rc.1'
+  - '@deepseek-ai/dsh-util-file-operations@0.4.0-rc.1'
+  - '@deepseek-ai/dsh-util-ripgrep@0.4.0-rc.1'
+  - '@deepseek-ai/dsh-util-values@0.4.0-rc.1'
+  - '@deepseek-ai/dsh-working-directory@0.4.0-rc.1'
+  - '@deepseek-ai/schemastery@3.21.0'
+# DSH's client packages import React types without declaring them as peers.
+# Give them the React 19 types explicitly so TypeScript does not fall back to
+# whichever @types/react copy pnpm hoists for the other adapters (React 18).
+packageExtensions:
+  '@deepseek-ai/dsh-client-ui-conversation':
+    peerDependencies:
+      '@types/react': '~19.3.0'
+  '@deepseek-ai/dsh-client-ui-renderer':
+    peerDependencies:
+      '@types/react': '~19.3.0'
+      '@types/react-dom': '~19.3.0'
+  '@deepseek-ai/dsh-client-ui-session':
+    peerDependencies:
+      '@types/react': '~19.3.0'
+  '@deepseek-ai/dsh-client-ui-sidebar-documentpreview':
+    peerDependencies:
+      '@types/react': '~19.3.0'
+  '@deepseek-ai/dsh-client-ui-sidebar-right':
+    peerDependencies:
+      '@types/react': '~19.3.0'
+  '@deepseek-ai/dsh-client-ui-slots':
+    peerDependencies:
+      '@types/react': '~19.3.0'

@@ -76,8 +76,8 @@ const projection = {
 const aborter = new AbortController()
 const tab = { id: 'tab-test', signal: aborter.signal }
 
-async function readBytes(path: string): Promise<Uint8Array> {
-  const name = path.endsWith('4zqk.pdb') ? '4zqk.pdb' : '7czd.pdb'
+async function readBytes(location: { readonly path: string }): Promise<Uint8Array> {
+  const name = location.path.endsWith('4zqk.pdb') ? '4zqk.pdb' : '7czd.pdb'
   return new Uint8Array(await (await fetch(`/${name}`)).arrayBuffer())
 }
 
@@ -87,18 +87,16 @@ const props = {
   useTabInfo: () => ({ tab }),
   useResource: () => ({ value: { version: '1' } }),
   useProjection: () => projection,
+  useTheme: (selector: (snapshot: { active: { colorScheme: 'light' } }) => unknown) =>
+    selector({ active: { colorScheme: 'light' } }),
   content: {
     kind: 'renderer' as const,
     revision: 1,
     loaded: () => {},
     failed: () => {},
   },
-  readBytes: (path: string) => readBytes(path),
+  readBytes,
   addResource: () => {},
-  subscribeTheme: (listener: (theme: 'light' | 'dark') => void) => {
-    listener('light')
-    return () => {}
-  },
   t: (key: string) => key,
   deliverCapture: async (callId: string, png: Uint8Array, report: Record<string, unknown>) => {
     const binary = Array.from(png, byte => String.fromCharCode(byte)).join('')

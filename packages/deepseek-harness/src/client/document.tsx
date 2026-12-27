@@ -13,6 +13,8 @@ import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, 
 import type { DocumentPreviewProps } from '@deepseek-ai/dsh-client-ui-sidebar-documentpreview/client'
 import type {} from '@deepseek-ai/dsh-client-ui-session/client'
 import type {} from '@deepseek-ai/dsh-client-resources/client'
+import type { WorkspaceLocation } from '@deepseek-ai/dsh-api-workspace-files/types'
+import type { ThemeSnapshot } from '@deepseek-ai/dsh-client-ui-theme/client'
 import type { CommandResult, MolFormat, MolViewer, SessionImportResult } from '@gcszhn/mol4agent-core'
 import { baseNameOf, formatOfFile, isGzipFile, isMolxFile } from '../formats.ts'
 import type {
@@ -27,7 +29,7 @@ import type {
 } from '../state.ts'
 import { structuresOfScene, type MolSceneState } from '../state.ts'
 import { canonicalTabPath } from '../tab-path.ts'
-import { sessionPathOf } from './address.ts'
+import { sessionHostOf, sessionPathOf } from './address.ts'
 import { captureVisible } from './capture.ts'
 import { loadMolCore } from './core-loader.ts'
 import { gunzipBytes } from './gzip.ts'
@@ -36,7 +38,7 @@ import { putCachedViewer, takeCachedViewer } from './viewer-cache.ts'
 
 /** Services and copy injected by the plugin's slot registration. */
 export interface MolBodyInjected {
-  readonly readBytes: (path: string, signal: AbortSignal) => Promise<Uint8Array>
+  readonly readBytes: (location: WorkspaceLocation, signal: AbortSignal) => Promise<Uint8Array>
   readonly deliverCapture: (callId: string, png: Uint8Array, report: Record<string, unknown>) => Promise<void>
   readonly deliverAlignResult: (callId: string, payload: unknown) => Promise<void>
   readonly deliverModelResult: (callId: string, payload: unknown) => Promise<void>
@@ -44,8 +46,6 @@ export interface MolBodyInjected {
   readonly deliverInspect: (callId: string, answer: MolInspectAnswer) => Promise<void>
   readonly deliverSessionExport: (callId: string, answer: MolSessionExportAnswer) => Promise<void>
   readonly deliverSessionImport: (callId: string, answer: MolSessionImportAnswer) => Promise<void>
-  readonly theme: 'light' | 'dark'
-  readonly subscribeTheme: (listener: (theme: 'light' | 'dark') => void) => () => void
   readonly t: (key: string) => string
 }
 
@@ -53,6 +53,7 @@ export type MolBodyProps = DocumentPreviewProps & MolBodyInjected
 
 interface LatestState {
   readonly path: string
+  readonly hostId: string | undefined
   readonly format: MolFormat | undefined
   readonly version: string | undefined
   readonly revision: number
@@ -92,6 +93,7 @@ export function MolBody(props: MolBodyProps): ReactNode {
   // The resource address is the only path spelling DSH guarantees on every
   // platform; canonicalize it to the same `/` form the Host projection keys.
   const path = useMemo(() => canonicalTabPath(sessionPathOf(props.resourceAddress) ?? ''), [props.resourceAddress])
+  const hostId = useMemo(() => sessionHostOf(props.resourceAddress), [props.resourceAddress])
   const format = useMemo(() => (path === '' ? undefined : formatOfFile(path)), [path])
   // `.molx` is a native Mol* session, not a structure format: the body imports
   // it through `viewer.importSession` instead of `viewer.load`.
@@ -101,7 +103,7 @@ export function MolBody(props: MolBodyProps): ReactNode {
   const cacheKey = `${String(props.sessionId)}:${String(tab.id)}:${path}`
 
   const hostRef = useRef<HTMLDivElement>(null)
-  const viewerRef = useRef<MolViewer>()
+  const viewerRef = useRef<MolViewer | undefined>(undefined)
   const busy = useRef(false)
   const pendingReload = useRef(false)
   const loaded = useRef<LoadedMark>(EMPTY_MARK)
@@ -118,7 +120,9 @@ export function MolBody(props: MolBodyProps): ReactNode {
   const applyChain = useRef<Promise<void>>(Promise.resolve())
   const tRef = useRef(props.t)
   tRef.current = props.t
-  const themeRef = useRef(props.theme)
+  const theme = props.useTheme((snapshot: ThemeSnapshot) => snapshot.active.colorScheme)
+  const themeRef = useRef(theme)
+  themeRef.current = theme
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading')
   const [error, setError] = useState<string>()
   const [readyTick, setReadyTick] = useState(0)
@@ -130,6 +134,7 @@ export function MolBody(props: MolBodyProps): ReactNode {
 
   const current = useRef<LatestState>({
     path,
+    hostId,
     format,
     version,
     revision,
@@ -141,6 +146,7 @@ export function MolBody(props: MolBodyProps): ReactNode {
   })
   current.current = {
     path,
+    hostId,
     format,
     version,
     revision,
@@ -181,7 +187,10 @@ export function MolBody(props: MolBodyProps): ReactNode {
     setStatus('loading')
     setError(undefined)
     try {
-      const raw = await latest.readBytes(latest.path, latest.signal)
+      const raw = await latest.readBytes({
+        path: latest.path,
+        ...(latest.hostId === undefined ? {} : { hostId: latest.hostId }),
+      }, latest.signal)
       if (viewerRef.current !== viewer) return
       const bytes = isGzipFile(latest.path) ? await gunzipBytes(raw, MAX_PREVIEW_BYTES) : raw
       const scene = projectionRef.current?.tabs?.[latest.path]
@@ -221,7 +230,10 @@ export function MolBody(props: MolBodyProps): ReactNode {
     const latest = current.current
     for (const structure of structuresOfScene(scene)) {
       if (loaded.current.structureIds.includes(structure.id)) continue
-      const raw = await latest.readBytes(structure.path, latest.signal)
+      const raw = await latest.readBytes({
+        path: structure.path,
+        ...(latest.hostId === undefined ? {} : { hostId: latest.hostId }),
+      }, latest.signal)
       if (viewerRef.current !== viewer) return
       const bytes = isGzipFile(structure.path) ? await gunzipBytes(raw, MAX_PREVIEW_BYTES) : raw
       const entry = await viewer.addStructure(
@@ -249,7 +261,10 @@ export function MolBody(props: MolBodyProps): ReactNode {
     setStatus('loading')
     setError(undefined)
     try {
-      const bytes = await latest.readBytes(session.path, latest.signal)
+      const bytes = await latest.readBytes({
+        path: session.path,
+        ...(latest.hostId === undefined ? {} : { hostId: latest.hostId }),
+      }, latest.signal)
       if (bytes.byteLength > MAX_SESSION_BYTES) {
         throw new Error(`the session file is too large (${bytes.byteLength} bytes; limit ${MAX_SESSION_BYTES})`)
       }
@@ -281,10 +296,9 @@ export function MolBody(props: MolBodyProps): ReactNode {
   // One viewer per document tab. Recreating it on every render (or every
   // locale/inject identity) used to dispose a loaded viewer and leave the
   // current one empty, so this effect only depends on the tab identity.
-  useEffect(() => props.subscribeTheme(theme => {
-    themeRef.current = theme
+  useEffect(() => {
     viewerRef.current?.setTheme(theme)
-  }), [props.subscribeTheme])
+  }, [theme])
 
   useEffect(() => {
     const placeholder = hostRef.current

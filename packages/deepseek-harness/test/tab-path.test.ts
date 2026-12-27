@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
-import { sessionFileAddress, sessionPathOf } from '../src/client/address.ts'
+import { sessionFileAddress, sessionHostOf, sessionPathOf } from '../src/client/address.ts'
 import { canonicalTabPath } from '../src/tab-path.ts'
 
 test('canonicalizes Windows separators and drive letters', () => {
@@ -32,4 +32,11 @@ test('a native Windows tab argument and the client path are one key', () => {
   const native = 'D:\\xtalpi\\5jds.pdb'
   const fromAddress = sessionPathOf(sessionFileAddress('session-1', canonicalTabPath(native)))
   assert.equal(canonicalTabPath(fromAddress ?? ''), canonicalTabPath(native))
+})
+
+test('a non-local execution host survives the address round trip', () => {
+  const address = sessionFileAddress('session-1', '/srv/models/5jds.pdb', 'dev 01')
+  assert.equal(sessionPathOf(address), '/srv/models/5jds.pdb')
+  assert.equal(sessionHostOf(address), 'dev 01')
+  assert.equal(sessionHostOf(sessionFileAddress('session-1', '/srv/models/5jds.pdb')), undefined)
 })

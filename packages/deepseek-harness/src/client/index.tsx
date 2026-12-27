@@ -15,6 +15,7 @@ import type {} from '@deepseek-ai/dsh-client-ui-conversation/client'
 import type {} from '@deepseek-ai/dsh-client-locale/client'
 import type {} from '@deepseek-ai/dsh-client-ui-theme/client'
 import type {} from '@deepseek-ai/dsh-api-remotes/client'
+import type { WorkspaceLocation } from '@deepseek-ai/dsh-api-workspace-files/types'
 import { BINARY_EXTENSIONS, PREVIEW_EXTENSIONS } from '../formats.ts'
 import type { MolInspectAnswer, MolSessionExportAnswer, MolSessionImportAnswer, MolTmScoreAnswer } from '../state.ts'
 import { encodeBase64 } from './base64.ts'
@@ -35,15 +36,14 @@ export const inject = [
   'documentPreviews',
   'sidebarRight',
   'remote',
-  'remote.workspaceFiles',
-  'remote.commands',
+  'remote:workspaceFiles',
+  'remote:commands',
   'theme',
 ]
 
 /** Client activation entry. */
 export function apply(ctx: Context): void {
   const t = ctx.locale.bind(NS) as MolTranslate
-  const theme = ctx.theme.getTheme().active.colorScheme
 
   ctx.effect(() => () => { disposeCachedViewers() }, 'mol4agent: viewer cache')
 
@@ -67,14 +67,9 @@ export function apply(ctx: Context): void {
     name: 'sidebar.right.tab.document',
     key: PREVIEW_ID,
     inject: sessionId => ({
-      theme,
-      subscribeTheme: (listener: (next: 'light' | 'dark') => void): (() => void) => {
-        listener(ctx.theme.getTheme().active.colorScheme)
-        return ctx.on('theme/change', snapshot => { listener(snapshot.active.colorScheme) })
-      },
       t,
-      readBytes: async (path: string, signal: AbortSignal): Promise<Uint8Array> => {
-        const result = await ctx.remote.workspaceFiles.readBytes(sessionId, path, {}, signal)
+      readBytes: async (location: WorkspaceLocation, signal: AbortSignal): Promise<Uint8Array> => {
+        const result = await ctx.remote.workspaceFiles.readBytes(sessionId, location, {}, signal)
         if (!result.ok) throw new Error(`${result.error.code}: ${result.error.message}`)
         return result.value.data
       },

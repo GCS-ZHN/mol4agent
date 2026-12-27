@@ -431,8 +431,8 @@ commands have been applied, so it never reports a half-applied style.
   Tree/Home, right Structure Tools) **starts closed** (`showControls: false`);
   the viewport's sliders button toggles it open. Mol* renders these regions only
   while `showControls` is true.
-- **Theme**: the Mol* skin and canvas background follow DSH's
-  `theme/change` event.
+- **Theme**: the Mol* skin and canvas background follow DSH's theme snapshot
+  through the global `useTheme` slot hook.
 - **Tab scope**: each document tab has its own viewer, cache, and projection
   scene. `mol_open` returns the tab page id (canonical `/`-separated absolute
   path); pass `tab` to `mol_style`/`mol_select`/`mol_focus`/`mol_measure`/
@@ -466,7 +466,8 @@ page loading during a rebuild never reads a half-written bundle.
 
 ## Install
 
-The package is a DSH bundle. From this checkout:
+The package is a DSH bundle targeting DSH 0.4.x (verified with `0.4.0-rc.1`).
+From this checkout:
 
 ```sh
 cd /path/to/mol4agent
@@ -479,10 +480,10 @@ dsh plugin --profile desktop add link:"$PWD/packages/deepseek-harness"
 (the DSH Plugin manager does this when installing/enabling a bundle), then
 restart DSH.
 
-npm form (0.5.0, published):
+npm form (0.6.0, published):
 
 ```sh
-dsh plugin --profile desktop add @gcszhn/mol4agent-deepseekharness@0.5.0
+dsh plugin --profile desktop add @gcszhn/mol4agent-deepseekharness@0.6.0
 ```
 
 The current Desktop `desktop` profile is installed via `plugin_manager` and

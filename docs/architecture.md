@@ -11,8 +11,8 @@
 > fields, tool parameters, lifecycle traps, and build specifics live in each
 > package's documentation and are not repeated here.
 
-- Date: 2026-11-15
-- Baseline: DeepSeek Harness `0.2.2-rc.3`, Mol* `5.13.1`
+- Date: 2026-12-27
+- Baseline: DeepSeek Harness `0.4.0-rc.1`, Mol* `5.13.1`
 - Package versions: independent per package (see each `package.json`)
 
 ---
