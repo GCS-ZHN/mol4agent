@@ -1,0 +1,3 @@
+/** Model-facing guidance for the mol4agent MCP server. @module @gcszhn/mol4agent-chatgpt/instructions */
+export const MOL_INSTRUCTIONS = `Mol4Agent provides tools for molecular structure inspection, analysis, manipulation, and visualization through the Mol* viewer; all of its tool names use the \`mol_*\` prefix. When a task involves molecular structures or the molecular viewer, consider using the appropriate Mol4Agent tools; they provide access to both structural data and live viewer state for interactive inspection, analysis, and manipulation. Refer to each tool's own description for its specific capabilities and usage.
+`

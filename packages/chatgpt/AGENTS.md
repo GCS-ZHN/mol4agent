@@ -19,6 +19,10 @@ Codex's MCP extension file viewer.
   on the returned path.
 - The app (`src/client/`) owns Mol* and WebGL. It must not read files, import
   Node modules, or infer formats.
+- Keep the MCP server `instructions` (`src/instructions.ts`) a short, high-level
+  paragraph that points to the `mol_*` tools and defers per-tool details to the
+  tool descriptions; do not embed per-tool documentation in the global
+  instructions.
 - Mutating tools append JSON commands to `SceneStore` and wake the app's
   `mol_viewer_poll`; never push WebGL objects or bytes into scene commands.
 - Keep scene isolation: `mol_open`/`mol_style`/... target the **active agent

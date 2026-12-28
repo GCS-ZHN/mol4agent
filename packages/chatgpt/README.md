@@ -65,6 +65,12 @@ flowchart TB
 `{ data, format, label }` plus JSON commands. The app owns WebGL and never
 touches the filesystem.
 
+**System prompt**: the MCP server's global `instructions` are a single short,
+high-level paragraph telling the model when to reach for the `mol_*` tools and
+to consult each tool's description. Per-tool behavior, arguments, and
+constraints stay in the tool descriptions and schemas instead of being
+duplicated in the global instructions.
+
 ### File-tree preview (MCP extension file viewer)
 
 Codex exposes **MCP extension file viewers**. The plugin registers

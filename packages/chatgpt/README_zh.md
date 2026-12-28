@@ -55,6 +55,10 @@ flowchart TB
 **边界**：只有 server 接触路径、判断 `MolFormat`、读取字节、写截图。core 只收到
 `{ data, format, label }` 和 JSON 命令；app 只负责 WebGL，不碰文件系统。
 
+**系统提示词**：MCP server 注入的全局 `instructions` 只有一小段高层说明，告诉模型
+何时使用 `mol_*` 工具，并查阅各工具自身的描述；具体行为、参数和约束留在工具
+描述与 schema 中，不在全局指令里重复。
+
 ### 文件树预览（MCP extension file viewer）
 
 Codex 支持 **MCP extension file viewer**。插件把 `mol_view_file` 注册为文件处理器：
