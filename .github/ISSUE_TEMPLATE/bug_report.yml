@@ -44,8 +44,8 @@ body:
     id: plugin-version
     attributes:
       label: mol4agent plugin version
-      description: "The installed adapter package and version, for example `@gcszhn/mol4agent-deepseekharness 0.6.1`. Use the version from your install command, lockfile, or plugin manager. For a local checkout, add the commit SHA."
-      placeholder: "@gcszhn/mol4agent-deepseekharness 0.6.1"
+      description: "The installed adapter package and version, for example `@gcszhn/mol4agent-deepseekharness 0.6.2`. Use the version from your install command, lockfile, or plugin manager. For a local checkout, add the commit SHA."
+      placeholder: "@gcszhn/mol4agent-deepseekharness 0.6.2"
     validations:
       required: true
 

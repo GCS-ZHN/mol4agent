@@ -486,10 +486,10 @@ dsh plugin --profile desktop add link:"$PWD/packages/deepseek-harness"
 (the DSH Plugin manager does this when installing/enabling a bundle), then
 restart DSH.
 
-npm form (0.6.1, published):
+npm form (0.6.2, published):
 
 ```sh
-dsh plugin --profile desktop add @gcszhn/mol4agent-deepseekharness@0.6.1
+dsh plugin --profile desktop add @gcszhn/mol4agent-deepseekharness@0.6.2
 ```
 
 The current Desktop `desktop` profile is installed via `plugin_manager` and

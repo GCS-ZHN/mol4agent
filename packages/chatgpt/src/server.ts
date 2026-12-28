@@ -19,7 +19,7 @@ import { SceneStore } from './scene.ts'
 import { SessionExportHub, SessionImportHub } from './session.ts'
 import { registerMolTools } from './tools.ts'
 
-export const VERSION = '0.5.0'
+export const VERSION = '0.5.1'
 
 /** Build a fully configured server. Exported for protocol-level tests. */
 export async function createServer(options?: {
