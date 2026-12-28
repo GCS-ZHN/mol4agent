@@ -67,6 +67,10 @@ flowchart TB
 **边界**：所有路径处理都在本适配包——后缀到 `MolFormat`、工作区读取、鉴权、
 session、projection、UI。`@gcszhn/mol4agent-core` 只接收字节 + 显式 format。
 
+**系统提示词**：适配器只注入一小段高层说明，告诉模型何时使用 Mol4Agent 工具、
+并查阅各工具自身的描述；具体行为、参数和约束留在工具描述与 schema 中，不在
+全局系统提示词里重复。
+
 ## Agent 工具
 
 全部是 Host 工具。会改变场景的工具都注册为
