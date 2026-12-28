@@ -17,8 +17,11 @@ semantics.
 - Gzip is adapter transport: recognize `.gz` variants, decode in the Host and in
   the browser before calling core, and enforce the decompressed-size cap. Never
   pass compressed bytes to core or Mol*.
-- Add a tool in `tools.ts`, fold it in `projection.ts`, describe it in
-  `prompt.ts`, and update both READMEs. Mutating tools use
+- Add a tool in `tools.ts` with its full behavior, parameter docs, and
+  constraints in the tool description and schema, fold it in `projection.ts`,
+  and update both READMEs. Keep `prompt.ts` a short, high-level system-prompt
+  paragraph that defers per-tool details to the tool descriptions; do not embed
+  per-tool documentation in the global prompt. Mutating tools use
   `isConcurrencySafe: () => false`. Tools without a scene effect (`mol_info`,
   `mol_interface`, `mol_fetch`) are ignored by the projection; a tool that
   *reads* live viewer state (`mol_inspect`) folds into `inspecting`, never into

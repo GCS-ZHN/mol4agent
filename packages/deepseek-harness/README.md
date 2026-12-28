@@ -75,6 +75,11 @@ flowchart TB
 reads, authorization, sessions, projections, UI. `@gcszhn/mol4agent-core` only
 receives bytes plus an explicit format.
 
+**System prompt**: the adapter injects only a short, high-level paragraph telling
+the model when to reach for Mol4Agent tools and to consult each tool's
+description. Per-tool behavior, arguments, and constraints stay in the tool
+descriptions and schemas instead of being duplicated in the global prompt.
+
 ## Agent tools
 
 All tools are Host tools. Mutating tools are registered with
@@ -480,10 +485,10 @@ dsh plugin --profile desktop add link:"$PWD/packages/deepseek-harness"
 (the DSH Plugin manager does this when installing/enabling a bundle), then
 restart DSH.
 
-npm form (0.6.0, published):
+npm form (0.6.1, published):
 
 ```sh
-dsh plugin --profile desktop add @gcszhn/mol4agent-deepseekharness@0.6.0
+dsh plugin --profile desktop add @gcszhn/mol4agent-deepseekharness@0.6.1
 ```
 
 The current Desktop `desktop` profile is installed via `plugin_manager` and
