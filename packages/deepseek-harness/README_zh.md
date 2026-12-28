@@ -68,8 +68,8 @@ flowchart TB
 session、projection、UI。`@gcszhn/mol4agent-core` 只接收字节 + 显式 format。
 
 **系统提示词**：适配器只注入一小段高层说明，告诉模型何时使用 Mol4Agent 工具、
-并查阅各工具自身的描述；具体行为、参数和约束留在工具描述与 schema 中，不在
-全局系统提示词里重复。
+工具名都以 `mol_*` 为前缀，并查阅各工具自身的描述；具体行为、参数和约束留在
+工具描述与 schema 中，不在全局系统提示词里重复。
 
 ## Agent 工具
 
@@ -446,10 +446,10 @@ dsh plugin --profile desktop add link:"$PWD/packages/deepseek-harness"
 `dsh.profile.bundles`（DSH Plugin manager 安装/启用时会自动处理），然后重启
 DSH。
 
-npm 形式（0.6.1，已发布）：
+npm 形式（0.6.2，已发布）：
 
 ```sh
-dsh plugin --profile desktop add @gcszhn/mol4agent-deepseekharness@0.6.1
+dsh plugin --profile desktop add @gcszhn/mol4agent-deepseekharness@0.6.2
 ```
 
 当前 Desktop `desktop` profile 已通过 `plugin_manager` 安装，并启用为
