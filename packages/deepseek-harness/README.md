@@ -75,10 +75,11 @@ flowchart TB
 reads, authorization, sessions, projections, UI. `@gcszhn/mol4agent-core` only
 receives bytes plus an explicit format.
 
-**System prompt**: the adapter injects only a short, high-level paragraph telling
-the model when to reach for Mol4Agent tools and to consult each tool's
-description. Per-tool behavior, arguments, and constraints stay in the tool
-descriptions and schemas instead of being duplicated in the global prompt.
+**System prompt**: the adapter injects only a short, high-level paragraph
+telling the model when to reach for Mol4Agent tools, that tool names use the
+`mol_*` prefix, and to consult each tool's description. Per-tool behavior,
+arguments, and constraints stay in the tool descriptions and schemas instead of
+being duplicated in the global prompt.
 
 ## Agent tools
 

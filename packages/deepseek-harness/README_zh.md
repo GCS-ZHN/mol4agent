@@ -68,8 +68,8 @@ flowchart TB
 session、projection、UI。`@gcszhn/mol4agent-core` 只接收字节 + 显式 format。
 
 **系统提示词**：适配器只注入一小段高层说明，告诉模型何时使用 Mol4Agent 工具、
-并查阅各工具自身的描述；具体行为、参数和约束留在工具描述与 schema 中，不在
-全局系统提示词里重复。
+工具名都以 `mol_*` 为前缀，并查阅各工具自身的描述；具体行为、参数和约束留在
+工具描述与 schema 中，不在全局系统提示词里重复。
 
 ## Agent 工具
 
